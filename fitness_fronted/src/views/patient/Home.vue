@@ -18,21 +18,25 @@
           <div class="booking-field">
             <label>选择康复师</label>
             <el-select v-model="selected" placeholder="请选择康复师" style="width:100%">
-              <el-option v-for="t in therapists" :key="t.id" :label="t.name + ' · ' + t.specialty" :value="t.id" />
+              <el-option v-for="t in therapists" :key="t.id" :label="t.name + ' · ' + (t.specialty || '康复师')" :value="t.id" />
             </el-select>
           </div>
           <div class="booking-field">
             <label>希望咨询的问题</label>
-            <el-input v-model="problem" placeholder="简单描述您的情况" />
+            <el-input v-model="problem" type="textarea" :rows="2" maxlength="1000" placeholder="简单描述您的情况" />
           </div>
           <div class="booking-field">
-            <label>授权范围</label>
+            <label>授权范围（基本资料默认授权）</label>
             <div class="booking-checks">
-              <span>基本资料</span><span>运动记录</span><span>+ 更多</span>
+              <span class="fixed">基本资料</span>
+              <el-checkbox v-model="auth.exercise">运动记录</el-checkbox>
+              <el-checkbox v-model="auth.discomfort">不适记录</el-checkbox>
             </div>
           </div>
-          <button class="booking-submit" @click="submitBooking">提交预约申请</button>
-          <p class="booking-note">提交后不可补充或撤销授权，请确认后提交</p>
+          <button class="booking-submit" :disabled="submitting" @click="submitBooking">
+            {{ submitting ? '提交中…' : '提交预约申请' }}
+          </button>
+          <p class="booking-note">待康复师受理前可在“求助申请”中撤回</p>
         </div>
       </div>
     </section>
@@ -90,10 +94,11 @@
         </div>
         <div class="list-box">
           <div class="list-row" v-for="t in therapists" :key="t.id">
-            <div class="list-main"><strong>{{ t.name }}</strong><span>{{ t.title }}</span></div>
+            <div class="list-main"><strong>{{ t.name }}</strong><span>{{ t.title || '康复师' }}</span></div>
             <div class="list-sub">{{ t.specialty }}</div>
             <button class="list-link" @click="$router.push('/patient/therapists/' + t.id)">查看</button>
           </div>
+          <div v-if="!loading && therapists.length === 0" class="list-empty">暂无可预约的康复师</div>
         </div>
       </div>
       <div>
@@ -102,33 +107,41 @@
           <button class="section-more" @click="$router.push('/patient/knowledge')">更多知识 →</button>
         </div>
         <div class="list-box">
-          <div class="list-row" v-for="d in knowledgeDocs" :key="d.id">
+          <div class="list-row" v-for="d in knowledge" :key="d.id">
             <div class="list-main"><strong>{{ d.title }}</strong></div>
-            <div class="list-sub">{{ d.category }} · {{ d.updatedAt }}</div>
-            <button class="list-link" @click="$router.push('/patient/knowledge')">阅读</button>
+            <div class="list-sub">{{ d.category }} · {{ fmtDate(d.updatedAt) }}</div>
+            <button class="list-link" @click="$router.push('/patient/knowledge/' + d.id)">阅读</button>
           </div>
+          <div v-if="!loading && knowledge.length === 0" class="list-empty">暂无康复知识文档</div>
         </div>
       </div>
     </section>
-    <div class="demo-tip portal-inner">当前为演示数据模式，页面效果与真实接口一致；后端就绪后可切换为真实数据。</div>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { useUserStore } from '../../store/user'
-import { therapists, knowledgeDocs, stats as mockStats } from '../../api/mockData'
+import { getPatientHome, createHelpRequest } from '../../api/patient'
+import { fmtDate } from '../../utils/format'
 
-const store = useUserStore()
-const selected = ref('')
+const router = useRouter()
+const loading = ref(true)
+const submitting = ref(false)
+const selected = ref(null)
 const problem = ref('')
-const statsList = [
-  { label: '康复记录', value: mockStats.patient.records },
-  { label: '求助申请', value: mockStats.patient.requests },
-  { label: 'AI 咨询', value: mockStats.patient.aiSessions },
-  { label: '阶段总结', value: mockStats.patient.summaries }
-]
+const auth = reactive({ exercise: true, discomfort: true })
+const stats = reactive({ records: 0, requests: 0, serving: 0, summaries: 0 })
+const therapists = ref([])
+const knowledge = ref([])
+
+const statsList = computed(() => [
+  { label: '康复记录', value: stats.records },
+  { label: '求助申请', value: stats.requests },
+  { label: '服务中', value: stats.serving },
+  { label: '阶段总结', value: stats.summaries }
+])
 const quick = [
   { no: '01', title: '记录康复情况', desc: '运动与不适记录', path: '/patient/records' },
   { no: '02', title: 'AI 智能咨询', desc: '康复知识问答', path: '/patient/ai' },
@@ -141,11 +154,46 @@ const flow = [
   { title: '授权并沟通', desc: '受理后开启在线交流' },
   { title: '查看阶段总结', desc: '持续跟踪康复进展' }
 ]
-function submitBooking() {
-  if (!selected.value) return ElMessage.warning('请先选择康复师')
-  ElMessage.success('预约申请已提交（演示）')
-  problem.value = ''
+
+async function loadHome() {
+  loading.value = true
+  try {
+    const data = await getPatientHome()
+    Object.assign(stats, data.stats || {})
+    therapists.value = data.therapists || []
+    knowledge.value = data.knowledge || []
+  } catch (e) {
+    // 错误提示由拦截器统一处理
+  } finally {
+    loading.value = false
+  }
 }
+
+async function submitBooking() {
+  if (!selected.value) return ElMessage.warning('请先选择康复师')
+  if (!problem.value.trim()) return ElMessage.warning('请填写希望咨询的问题')
+  submitting.value = true
+  try {
+    const authTypes = ['basic']
+    if (auth.exercise) authTypes.push('exercise')
+    if (auth.discomfort) authTypes.push('discomfort')
+    await createHelpRequest({
+      therapistId: selected.value,
+      description: problem.value.trim(),
+      authTypes
+    })
+    ElMessage.success('求助申请已提交，请等待康复师受理')
+    problem.value = ''
+    selected.value = null
+    router.push('/patient/requests')
+  } catch (e) {
+    // 错误提示由拦截器统一处理
+  } finally {
+    submitting.value = false
+  }
+}
+
+onMounted(loadHome)
 </script>
 
 <style>
@@ -167,11 +215,11 @@ function submitBooking() {
 .booking-title { font-size: 16px; font-weight: 600; padding-bottom: 14px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
 .booking-field { margin-bottom: 15px; }
 .booking-field label { display: block; font-size: 12px; color: var(--text-2); margin-bottom: 7px; }
-.booking-checks { display: flex; gap: 8px; }
-.booking-checks span { padding: 4px 10px; border: 1px solid var(--line); font-size: 12px; color: var(--text-2); }
-.booking-checks span:first-child { border-color: var(--g); color: var(--g); background: var(--g-light); }
+.booking-checks { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.booking-checks .fixed { padding: 4px 10px; border: 1px solid var(--g); font-size: 12px; color: var(--g); background: var(--g-light); }
 .booking-submit { width: 100%; height: 40px; background: var(--g); color: #fff; border: 0; font-size: 14px; cursor: pointer; margin-top: 4px; }
 .booking-submit:hover { background: var(--g-dark); }
+.booking-submit:disabled { opacity: .7; cursor: not-allowed; }
 .booking-note { font-size: 11px; color: var(--text-3); margin-top: 10px; text-align: center; }
 .my-stats { display: flex; align-items: center; border: 1px solid var(--line); border-top: 0; background: #fff; }
 .my-stats-label { font-size: 14px; font-weight: 600; padding: 18px 26px; border-right: 1px solid var(--line); white-space: nowrap; }
@@ -210,7 +258,7 @@ function submitBooking() {
 .list-main span { font-size: 12px; color: var(--text-3); }
 .list-sub { flex: 1; font-size: 12px; color: var(--text-2); }
 .list-link { border: 0; background: none; color: var(--g); font-size: 12px; cursor: pointer; }
-.home-page > .demo-tip { margin-top: 32px; margin-bottom: 10px; }
+.list-empty { padding: 22px; text-align: center; font-size: 12px; color: var(--text-3); }
 @media (max-width: 1000px) {
   .hero-inner { flex-direction: column; align-items: stretch; }
   .hero-booking { width: 100%; }

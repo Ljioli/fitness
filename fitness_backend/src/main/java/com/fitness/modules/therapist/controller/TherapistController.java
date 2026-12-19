@@ -1,0 +1,85 @@
+package com.fitness.modules.therapist.controller;
+
+import com.fitness.common.Result;
+import com.fitness.modules.therapist.dto.GuidanceRequest;
+import com.fitness.modules.therapist.dto.RejectRequest;
+import com.fitness.modules.therapist.dto.TherapistProfileRequest;
+import com.fitness.modules.therapist.service.TherapistService;
+import com.fitness.security.JwtUtil;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 康复师端接口（仅 therapist 角色可访问）
+ */
+@RestController
+@RequestMapping("/api/therapist")
+@RequiredArgsConstructor
+public class TherapistController {
+
+    private final TherapistService therapistService;
+    private final JwtUtil jwtUtil;
+
+    @GetMapping("/home")
+    public Result<Map<String, Object>> home() {
+        return Result.ok(therapistService.home(jwtUtil.getCurrentUserId()));
+    }
+
+    @GetMapping("/requests")
+    public Result<List<Map<String, Object>>> requests(@RequestParam(required = false) String status) {
+        return Result.ok(therapistService.requests(jwtUtil.getCurrentUserId(), status));
+    }
+
+    @PostMapping("/requests/{id}/accept")
+    public Result<Map<String, Object>> accept(@PathVariable Long id) {
+        return Result.ok(therapistService.accept(jwtUtil.getCurrentUserId(), id), "已受理申请");
+    }
+
+    @PostMapping("/requests/{id}/reject")
+    public Result<Map<String, Object>> reject(@PathVariable Long id,
+                                              @RequestBody(required = false) RejectRequest request) {
+        String reason = request == null ? null : request.getReason();
+        return Result.ok(therapistService.reject(jwtUtil.getCurrentUserId(), id, reason), "已拒绝申请");
+    }
+
+    @PostMapping("/requests/{id}/complete")
+    public Result<Map<String, Object>> complete(@PathVariable Long id) {
+        return Result.ok(therapistService.complete(jwtUtil.getCurrentUserId(), id), "服务已完成");
+    }
+
+    /** 查看患者数据（按申请授权范围） */
+    @GetMapping("/requests/{id}/data")
+    public Result<Map<String, Object>> patientData(@PathVariable Long id) {
+        return Result.ok(therapistService.patientData(jwtUtil.getCurrentUserId(), id));
+    }
+
+    @PutMapping("/requests/{id}/guidance")
+    public Result<Map<String, Object>> saveGuidance(@PathVariable Long id,
+                                                    @Valid @RequestBody GuidanceRequest request) {
+        return Result.ok(therapistService.saveGuidance(jwtUtil.getCurrentUserId(), id, request.getContent()), "指导建议已保存");
+    }
+
+    @GetMapping("/patients")
+    public Result<List<Map<String, Object>>> patients(@RequestParam(required = false) String status) {
+        return Result.ok(therapistService.patients(jwtUtil.getCurrentUserId(), status));
+    }
+
+    @GetMapping("/profile")
+    public Result<Map<String, Object>> profile() {
+        return Result.ok(therapistService.profile(jwtUtil.getCurrentUserId()));
+    }
+
+    @PutMapping("/profile")
+    public Result<Map<String, Object>> updateProfile(@Valid @RequestBody TherapistProfileRequest request) {
+        return Result.ok(therapistService.updateProfile(jwtUtil.getCurrentUserId(), request), "个人资料已保存");
+    }
+
+    @GetMapping("/specialties")
+    public Result<List<String>> specialties() {
+        return Result.ok(therapistService.specialties());
+    }
+}

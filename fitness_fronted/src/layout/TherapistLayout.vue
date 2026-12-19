@@ -20,6 +20,7 @@
         <div class="ws-header-right">
           <span class="ws-status"><i></i>服务状态正常</span>
           <span class="ws-user">{{ store.realName }}</span>
+          <button class="ws-logout" @click="$router.push('/change-password')">修改密码</button>
           <button class="ws-logout" @click="logout">退出</button>
         </div>
       </header>
@@ -34,7 +35,7 @@
 import { onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../store/user'
-import { House, Document, UserFilled, ChatDotRound, Files } from '@element-plus/icons-vue'
+import { House, Document, UserFilled, ChatDotRound, Files, User } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -45,7 +46,8 @@ const menus = [
   { path: '/therapist/requests', title: '申请管理', icon: Document },
   { path: '/therapist/patients', title: '患者服务管理', icon: UserFilled },
   { path: '/therapist/chat', title: '在线沟通', icon: ChatDotRound },
-  { path: '/therapist/history', title: '服务记录', icon: Files }
+  { path: '/therapist/history', title: '服务记录', icon: Files },
+  { path: '/therapist/profile', title: '个人资料', icon: User }
 ]
 
 function logout() {

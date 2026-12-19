@@ -46,6 +46,7 @@
               <a @click="go('/patient/profile')">个人中心</a>
               <a @click="go('/patient/records')">我的康复记录</a>
               <a @click="go('/patient/summary')">阶段康复总结</a>
+              <a @click="go('/change-password')">修改密码</a>
               <a class="is-danger" @click="logout">退出登录</a>
             </div>
           </div>

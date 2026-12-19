@@ -35,7 +35,7 @@ import { onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../store/user'
 import {
-  House, User, UserFilled, Document, Reading, Files, Monitor
+  House, User, UserFilled, Document, Reading, Files, Monitor, Lock
 } from '@element-plus/icons-vue'
 
 const route = useRoute()
@@ -49,7 +49,8 @@ const menus = [
   { path: '/admin/audit', title: '注册审核', icon: Document },
   { path: '/admin/knowledge', title: '康复知识管理', icon: Reading },
   { path: '/admin/requests', title: '求助业务管理', icon: Files },
-  { path: '/admin/aiops', title: 'AI 服务管理', icon: Monitor }
+  { path: '/admin/aiops', title: 'AI 服务管理', icon: Monitor },
+  { path: '/change-password', title: '修改登录密码', icon: Lock }
 ]
 
 function logout() {

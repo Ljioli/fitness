@@ -38,14 +38,18 @@
           <el-button type="primary" class="login-btn" :loading="loading" @click="handleLogin">登 录</el-button>
         </el-form>
 
+        <div class="register-line">
+          还没有账号？<a @click="$router.push('/register')">注册患者 / 康复师账号</a>
+        </div>
+
         <div class="demo-area">
-          <div class="demo-title">演示账号一键进入</div>
+          <div class="demo-title">体验账号一键登录</div>
           <div class="demo-buttons">
-            <button class="demo-btn" @click="quickLogin('patient01')">患者端</button>
-            <button class="demo-btn" @click="quickLogin('therapist01')">康复师端</button>
-            <button class="demo-btn" @click="quickLogin('admin')">管理员端</button>
+            <button class="demo-btn" :disabled="loading" @click="quickLogin('patient01')">患者端</button>
+            <button class="demo-btn" :disabled="loading" @click="quickLogin('therapist01')">康复师端</button>
+            <button class="demo-btn" :disabled="loading" @click="quickLogin('admin')">管理员端</button>
           </div>
-          <p class="demo-note">演示模式下密码可任意填写</p>
+          <p class="demo-note">体验账号初始密码均为 123456（登录由后端真实校验，康复师需审核通过）</p>
         </div>
         <div class="disclaimer">本系统为运动康复辅助工具，AI 生成内容仅供参考，不构成医疗诊断。</div>
       </div>
@@ -63,27 +67,38 @@ const router = useRouter()
 const store = useUserStore()
 const formRef = ref()
 const loading = ref(false)
-const form = reactive({ username: '', password: '123456' })
+const form = reactive({ username: '', password: '' })
 const rules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
   password: [{ required: true, message: '请输入密码', trigger: 'blur' }]
 }
 
 async function doLogin(username, password) {
+  if (loading.value) return
   loading.value = true
   try {
     const data = await store.login(username, password)
     ElMessage.success(`欢迎，${data.realName}`)
-    router.push('/' + data.role + '/home')
+    if (data.needChangePassword) {
+      router.push('/change-password')
+    } else {
+      router.push('/' + data.role + '/home')
+    }
+  } catch (e) {
+    // 错误信息已由 axios 拦截器统一提示，这里避免未处理的 Promise rejection
   } finally {
     loading.value = false
   }
 }
 
 function handleLogin() {
-  formRef.value.validate(valid => { if (valid) doLogin(form.username, form.password) })
+  formRef.value.validate(valid => {
+    if (valid) doLogin(form.username.trim(), form.password)
+  })
 }
-function quickLogin(username) { doLogin(username, '123456') }
+function quickLogin(username) {
+  doLogin(username, '123456')
+}
 
 onMounted(() => { document.body.className = '' })
 onUnmounted(() => { document.body.className = '' })
@@ -107,12 +122,16 @@ onUnmounted(() => { document.body.className = '' })
 .login-sub { font-size: 13px; color: var(--text-3); margin: 8px 0 30px; }
 .login-form .el-form-item { margin-bottom: 22px; }
 .login-btn { width: 100%; height: 44px; font-size: 15px; }
-.demo-area { margin-top: 34px; padding-top: 24px; border-top: 1px solid var(--line); }
+.register-line { margin-top: 16px; font-size: 12.5px; color: var(--text-2); }
+.register-line a { color: var(--g); cursor: pointer; margin-left: 4px; }
+.register-line a:hover { text-decoration: underline; }
+.demo-area { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
 .demo-title { font-size: 13px; color: var(--text-2); margin-bottom: 14px; }
 .demo-buttons { display: flex; gap: 10px; }
 .demo-btn { flex: 1; height: 36px; border: 1px solid var(--g); background: #fff; color: var(--g); cursor: pointer; font-size: 13px; }
 .demo-btn:hover { background: var(--g-light); }
-.demo-note { font-size: 11px; color: var(--text-3); margin-top: 10px; }
-.disclaimer { font-size: 11px; color: var(--text-3); line-height: 1.7; margin-top: 28px; }
+.demo-btn:disabled { opacity: .6; cursor: not-allowed; }
+.demo-note { font-size: 11px; color: var(--text-3); margin-top: 10px; line-height: 1.6; }
+.disclaimer { font-size: 11px; color: var(--text-3); line-height: 1.7; margin-top: 22px; }
 @media (max-width: 900px) { .login-brand { display: none; } }
 </style>

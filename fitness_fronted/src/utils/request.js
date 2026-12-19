@@ -3,10 +3,32 @@ import { ElMessage } from 'element-plus'
 
 /**
  * Axios 统一封装
- * USE_MOCK = true 时使用本地演示数据（无需后端即可看到页面效果）
- * 后端就绪后改为 false，即走真实接口 http://localhost:8080/api
+ * 后端接口统一返回 { code, message, data }，code=200 表示成功。
  */
 export const USE_MOCK = false
+
+const AUTH_KEYS = ['token', 'userId', 'username', 'realName', 'role', 'needChangePassword']
+
+function clearAuth() {
+  AUTH_KEYS.forEach(k => localStorage.removeItem(k))
+}
+
+function handleAuthCode(code) {
+  const hadToken = !!localStorage.getItem('token')
+  if (code === 401 || (hadToken && (code === 1002 || code === 1003))) {
+    // 未登录/登录过期/账号被禁用或审核状态变化：清理登录态并回到登录页
+    clearAuth()
+    if (!window.location.pathname.startsWith('/login')) {
+      window.location.href = '/login'
+    }
+  } else if (code === 1004) {
+    // 首次登录需改密（服务端强制），保存标记并跳转改密页
+    localStorage.setItem('needChangePassword', '1')
+    if (!window.location.pathname.startsWith('/change-password')) {
+      window.location.href = '/change-password'
+    }
+  }
+}
 
 const request = axios.create({
   baseURL: '/api',
@@ -22,14 +44,15 @@ request.interceptors.request.use(config => {
 request.interceptors.response.use(
   res => {
     const data = res.data
-    if (data.code && data.code !== 200) {
+    if (data && typeof data.code === 'number' && data.code !== 200) {
+      handleAuthCode(data.code)
       ElMessage.error(data.message || '请求失败')
       return Promise.reject(data)
     }
-    return data.data
+    return data ? data.data : null
   },
   err => {
-    ElMessage.error(err.response?.data?.message || '网络异常')
+    ElMessage.error(err.response?.data?.message || '网络异常，请检查后端服务是否启动')
     return Promise.reject(err)
   }
 )
