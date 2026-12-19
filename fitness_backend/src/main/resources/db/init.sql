@@ -1,0 +1,369 @@
+-- ============================================================
+-- 基于RAG的运动康复辅助系统 —— 数据库初始化脚本
+-- MySQL 8.0 / utf8mb4
+-- 对应《数据库设计说明书》20 张表
+-- 密码统一为 123456，BCrypt(10轮) 哈希：
+-- $2a$10$JJM6RqP8YKsRJP8qbWn0LOv2B2YGJy7UUDw9DncA9E5AF/2GfsKna
+-- ============================================================
+
+CREATE DATABASE IF NOT EXISTS fitness
+  DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE fitness;
+
+SET FOREIGN_KEY_CHECKS = 0;
+
+-- ---------- 4.1 用户表 ----------
+DROP TABLE IF EXISTS t_user;
+CREATE TABLE t_user (
+  id           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '用户ID',
+  username     VARCHAR(50)  NOT NULL COMMENT '登录账号',
+  password     VARCHAR(255) NOT NULL COMMENT '密码(BCrypt)',
+  real_name    VARCHAR(50)  DEFAULT NULL COMMENT '真实姓名',
+  phone        VARCHAR(20)  DEFAULT NULL COMMENT '手机号',
+  avatar_url   VARCHAR(255) DEFAULT NULL COMMENT '头像URL',
+  role         VARCHAR(20)  NOT NULL COMMENT '角色：patient/therapist/admin',
+  enabled      TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '启用状态：0禁用 1启用',
+  first_login  TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否首登改密：0否 1是',
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_user_username (username),
+  KEY idx_user_role (role)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表(三角色统一账号)';
+
+-- ---------- 4.2 患者档案表 ----------
+DROP TABLE IF EXISTS t_patient;
+CREATE TABLE t_patient (
+  id             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '档案ID',
+  user_id        BIGINT       NOT NULL COMMENT '关联用户ID',
+  gender         VARCHAR(10)  DEFAULT NULL COMMENT '性别',
+  birth_date     DATE         DEFAULT NULL COMMENT '出生日期',
+  height         DECIMAL(5,2) DEFAULT NULL COMMENT '身高(cm)',
+  weight         DECIMAL(5,2) DEFAULT NULL COMMENT '体重(kg)',
+  medical_history VARCHAR(500) DEFAULT NULL COMMENT '既往病史',
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_patient_user (user_id),
+  CONSTRAINT fk_patient_user FOREIGN KEY (user_id) REFERENCES t_user(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='患者档案表';
+
+-- ---------- 4.3 康复师档案表 ----------
+DROP TABLE IF EXISTS t_therapist;
+CREATE TABLE t_therapist (
+  id             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '档案ID',
+  user_id        BIGINT       NOT NULL COMMENT '关联用户ID',
+  specialty      VARCHAR(100) DEFAULT NULL COMMENT '专业方向(用于标签匹配推荐)',
+  title          VARCHAR(50)  DEFAULT NULL COMMENT '职称',
+  introduction   VARCHAR(1000) DEFAULT NULL COMMENT '个人简介',
+  certificate_url VARCHAR(255) DEFAULT NULL COMMENT '资质证明附件URL',
+  audit_status   VARCHAR(20)  NOT NULL DEFAULT 'pending' COMMENT '审核状态：pending/approved/rejected',
+  audit_remark   VARCHAR(500) DEFAULT NULL COMMENT '审核意见',
+  source         VARCHAR(20)  NOT NULL DEFAULT 'self_register' COMMENT '来源：self_register/admin_created',
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_therapist_user (user_id),
+  KEY idx_therapist_audit (audit_status),
+  CONSTRAINT fk_therapist_user FOREIGN KEY (user_id) REFERENCES t_user(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='康复师档案表';
+
+-- ---------- 4.4 求助申请表 ----------
+DROP TABLE IF EXISTS t_help_request;
+CREATE TABLE t_help_request (
+  id            BIGINT       NOT NULL AUTO_INCREMENT COMMENT '申请ID',
+  patient_id    BIGINT       NOT NULL COMMENT '患者ID',
+  therapist_id  BIGINT       NOT NULL COMMENT '康复师ID',
+  description   VARCHAR(1000) NOT NULL COMMENT '求助描述',
+  status        VARCHAR(20)  NOT NULL DEFAULT 'pending' COMMENT '状态：pending/accepted/serving/completed/rejected',
+  reject_reason VARCHAR(500) DEFAULT NULL COMMENT '拒绝原因(选填)',
+  created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '提交时间(授权时间边界基准)',
+  accepted_at   DATETIME     DEFAULT NULL COMMENT '受理时间',
+  completed_at  DATETIME     DEFAULT NULL COMMENT '完成时间',
+  updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  KEY idx_hr_patient (patient_id),
+  KEY idx_hr_therapist (therapist_id),
+  KEY idx_hr_status (status),
+  CONSTRAINT fk_hr_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id),
+  CONSTRAINT fk_hr_therapist FOREIGN KEY (therapist_id) REFERENCES t_therapist(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='求助申请表(5态)';
+
+-- ---------- 4.5 授权记录表 ----------
+DROP TABLE IF EXISTS t_authorization;
+CREATE TABLE t_authorization (
+  id         BIGINT      NOT NULL AUTO_INCREMENT COMMENT '授权ID',
+  request_id BIGINT      NOT NULL COMMENT '申请ID(授权绑定申请)',
+  auth_type  VARCHAR(30) NOT NULL COMMENT '授权类型：basic/exercise/discomfort/ai_summary',
+  created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  KEY idx_auth_request (request_id),
+  CONSTRAINT fk_auth_request FOREIGN KEY (request_id) REFERENCES t_help_request(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='授权记录表(绑定具体申请)';
+
+-- ---------- 4.6 聊天会话表 ----------
+DROP TABLE IF EXISTS t_chat_session;
+CREATE TABLE t_chat_session (
+  id           BIGINT      NOT NULL AUTO_INCREMENT COMMENT '会话ID',
+  request_id   BIGINT      NOT NULL COMMENT '申请ID(唯一)',
+  patient_id   BIGINT      NOT NULL COMMENT '患者ID',
+  therapist_id BIGINT      NOT NULL COMMENT '康复师ID',
+  status       VARCHAR(20) NOT NULL DEFAULT 'active' COMMENT '会话状态：active/read_only',
+  created_at   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  closed_at    DATETIME    DEFAULT NULL COMMENT '关闭时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_session_request (request_id),
+  CONSTRAINT fk_session_request FOREIGN KEY (request_id) REFERENCES t_help_request(id),
+  CONSTRAINT fk_session_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id),
+  CONSTRAINT fk_session_therapist FOREIGN KEY (therapist_id) REFERENCES t_therapist(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='聊天会话表';
+
+-- ---------- 4.7 聊天消息表 ----------
+DROP TABLE IF EXISTS t_chat_message;
+CREATE TABLE t_chat_message (
+  id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '消息ID',
+  session_id  BIGINT       NOT NULL COMMENT '会话ID',
+  sender_id   BIGINT       NOT NULL COMMENT '发送者用户ID',
+  sender_role VARCHAR(20)  NOT NULL COMMENT '发送角色：patient/therapist',
+  content     VARCHAR(1000) NOT NULL COMMENT '消息内容',
+  msg_type    VARCHAR(20)  NOT NULL DEFAULT 'text' COMMENT '类型：text/image',
+  is_read     TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否已读',
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发送时间',
+  PRIMARY KEY (id),
+  KEY idx_msg_session (session_id, created_at),
+  CONSTRAINT fk_msg_session FOREIGN KEY (session_id) REFERENCES t_chat_session(id),
+  CONSTRAINT fk_msg_sender FOREIGN KEY (sender_id) REFERENCES t_user(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='聊天消息表';
+
+-- ---------- 4.8 运动记录表 ----------
+DROP TABLE IF EXISTS t_exercise_record;
+CREATE TABLE t_exercise_record (
+  id            BIGINT      NOT NULL AUTO_INCREMENT COMMENT '记录ID',
+  patient_id    BIGINT      NOT NULL COMMENT '患者ID',
+  exercise_type VARCHAR(50) NOT NULL COMMENT '运动项目',
+  exercise_date DATE        NOT NULL COMMENT '运动日期',
+  duration      INT         DEFAULT NULL COMMENT '运动时长(分钟)',
+  intensity     VARCHAR(20) DEFAULT NULL COMMENT '运动强度',
+  remark        VARCHAR(500) DEFAULT NULL COMMENT '备注',
+  created_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  KEY idx_ex_patient_date (patient_id, exercise_date),
+  CONSTRAINT fk_ex_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='运动记录表';
+
+-- ---------- 4.9 不适记录表 ----------
+DROP TABLE IF EXISTS t_discomfort_record;
+CREATE TABLE t_discomfort_record (
+  id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '记录ID',
+  patient_id  BIGINT       NOT NULL COMMENT '患者ID',
+  body_part   VARCHAR(50)  NOT NULL COMMENT '不适部位',
+  description VARCHAR(1000) DEFAULT NULL COMMENT '具体描述',
+  occur_time  DATETIME     DEFAULT NULL COMMENT '发生时间',
+  severity    VARCHAR(20)  DEFAULT NULL COMMENT '程度自述',
+  source      VARCHAR(20)  NOT NULL DEFAULT 'manual' COMMENT '来源：manual/ai_confirmed',
+  remark      VARCHAR(500) DEFAULT NULL COMMENT '备注',
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  KEY idx_dis_patient_time (patient_id, occur_time),
+  CONSTRAINT fk_dis_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='不适记录表';
+
+-- ---------- 4.10 指导建议表 ----------
+DROP TABLE IF EXISTS t_guidance;
+CREATE TABLE t_guidance (
+  id           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '建议ID',
+  request_id   BIGINT       NOT NULL COMMENT '申请ID',
+  therapist_id BIGINT       NOT NULL COMMENT '康复师ID',
+  content      VARCHAR(2000) NOT NULL COMMENT '建议内容',
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  KEY idx_gui_request (request_id),
+  CONSTRAINT fk_gui_request FOREIGN KEY (request_id) REFERENCES t_help_request(id),
+  CONSTRAINT fk_gui_therapist FOREIGN KEY (therapist_id) REFERENCES t_therapist(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='指导建议表';
+
+-- ---------- 4.11 AI咨询会话表 ----------
+DROP TABLE IF EXISTS t_ai_session;
+CREATE TABLE t_ai_session (
+  id         BIGINT      NOT NULL AUTO_INCREMENT COMMENT '会话ID',
+  patient_id BIGINT      NOT NULL COMMENT '患者ID',
+  title      VARCHAR(100) DEFAULT NULL COMMENT '会话标题',
+  created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  KEY idx_ais_patient (patient_id),
+  CONSTRAINT fk_ais_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI咨询会话表';
+
+-- ---------- 4.12 AI咨询消息表 ----------
+DROP TABLE IF EXISTS t_ai_message;
+CREATE TABLE t_ai_message (
+  id         BIGINT       NOT NULL AUTO_INCREMENT COMMENT '消息ID',
+  session_id BIGINT       NOT NULL COMMENT '会话ID',
+  role       VARCHAR(20)  NOT NULL COMMENT '角色：user/assistant',
+  content    VARCHAR(4000) NOT NULL COMMENT '消息内容',
+  sources    VARCHAR(2000) DEFAULT NULL COMMENT '引用知识来源(片段ID JSON)',
+  risk_level VARCHAR(20)  NOT NULL DEFAULT 'low' COMMENT '风险等级：low/medium/high',
+  created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  KEY idx_aim_session (session_id, created_at),
+  CONSTRAINT fk_aim_session FOREIGN KEY (session_id) REFERENCES t_ai_session(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI咨询消息表';
+
+-- ---------- 4.13 症状提取表 ----------
+DROP TABLE IF EXISTS t_symptom;
+CREATE TABLE t_symptom (
+  id            BIGINT      NOT NULL AUTO_INCREMENT COMMENT '提取ID',
+  patient_id    BIGINT      NOT NULL COMMENT '患者ID',
+  session_id    BIGINT      DEFAULT NULL COMMENT '会话ID',
+  body_part     VARCHAR(50) DEFAULT NULL COMMENT '症状部位',
+  symptom_desc  VARCHAR(500) DEFAULT NULL COMMENT '症状描述',
+  duration_desc VARCHAR(100) DEFAULT NULL COMMENT '持续时间描述',
+  confirmed     TINYINT(1)  NOT NULL DEFAULT 0 COMMENT '是否已确认存为不适记录',
+  created_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  KEY idx_sym_patient (patient_id),
+  CONSTRAINT fk_sym_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id),
+  CONSTRAINT fk_sym_session FOREIGN KEY (session_id) REFERENCES t_ai_session(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='症状提取表';
+
+-- ---------- 4.14 阶段总结表 ----------
+DROP TABLE IF EXISTS t_stage_summary;
+CREATE TABLE t_stage_summary (
+  id           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '总结ID',
+  patient_id   BIGINT       NOT NULL COMMENT '患者ID',
+  period_start DATE         DEFAULT NULL COMMENT '统计周期开始',
+  period_end   DATE         DEFAULT NULL COMMENT '统计周期结束',
+  content      VARCHAR(4000) NOT NULL COMMENT '总结内容',
+  data_basis   VARCHAR(1000) DEFAULT NULL COMMENT '数据依据说明',
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '生成时间(不覆盖)',
+  PRIMARY KEY (id),
+  KEY idx_sum_patient (patient_id, created_at),
+  CONSTRAINT fk_sum_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='阶段总结表(历史独立保存)';
+
+-- ---------- 4.15 知识文档表 ----------
+DROP TABLE IF EXISTS t_knowledge_doc;
+CREATE TABLE t_knowledge_doc (
+  id             BIGINT      NOT NULL AUTO_INCREMENT COMMENT '文档ID',
+  title          VARCHAR(200) NOT NULL COMMENT '文档标题',
+  category       VARCHAR(50) DEFAULT NULL COMMENT '知识分类',
+  file_url       VARCHAR(255) DEFAULT NULL COMMENT '文档文件URL',
+  description    VARCHAR(500) DEFAULT NULL COMMENT '文档描述',
+  process_status VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '处理状态：pending/success/failed',
+  enabled        TINYINT(1)  NOT NULL DEFAULT 1 COMMENT '是否启用',
+  created_at     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  KEY idx_kd_status (process_status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='知识文档表';
+
+-- ---------- 4.16 知识片段表 ----------
+DROP TABLE IF EXISTS t_knowledge_chunk;
+CREATE TABLE t_knowledge_chunk (
+  id           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '片段ID',
+  doc_id       BIGINT       NOT NULL COMMENT '文档ID',
+  chunk_index  INT          NOT NULL COMMENT '片段序号',
+  content      VARCHAR(4000) NOT NULL COMMENT '片段正文',
+  vector_id    VARCHAR(100) DEFAULT NULL COMMENT 'Chroma向量ID',
+  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id),
+  KEY idx_kc_doc (doc_id, chunk_index),
+  CONSTRAINT fk_kc_doc FOREIGN KEY (doc_id) REFERENCES t_knowledge_doc(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='知识片段表';
+
+-- ---------- 4.17 字典表 ----------
+DROP TABLE IF EXISTS t_dict;
+CREATE TABLE t_dict (
+  id        BIGINT      NOT NULL AUTO_INCREMENT COMMENT '字典ID',
+  dict_type VARCHAR(50) NOT NULL COMMENT '字典类型：specialty/knowledge_category',
+  dict_code VARCHAR(50) NOT NULL COMMENT '字典编码',
+  dict_name VARCHAR(100) NOT NULL COMMENT '字典名称',
+  sort      INT         NOT NULL DEFAULT 0 COMMENT '显示顺序',
+  enabled   TINYINT(1)  NOT NULL DEFAULT 1 COMMENT '是否启用',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_dict (dict_type, dict_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='基础字典表';
+
+-- ---------- 4.18 操作日志表 ----------
+DROP TABLE IF EXISTS t_operation_log;
+CREATE TABLE t_operation_log (
+  id          BIGINT      NOT NULL AUTO_INCREMENT COMMENT '日志ID',
+  operator_id BIGINT      DEFAULT NULL COMMENT '操作人用户ID',
+  operation   VARCHAR(100) NOT NULL COMMENT '操作类型',
+  detail      VARCHAR(500) DEFAULT NULL COMMENT '操作详情',
+  created_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '操作时间',
+  PRIMARY KEY (id),
+  KEY idx_ol_time (created_at),
+  CONSTRAINT fk_ol_operator FOREIGN KEY (operator_id) REFERENCES t_user(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='操作日志表';
+
+-- ---------- 4.19 AI调用日志表 ----------
+DROP TABLE IF EXISTS t_ai_call_log;
+CREATE TABLE t_ai_call_log (
+  id         BIGINT      NOT NULL AUTO_INCREMENT COMMENT '日志ID',
+  user_id    BIGINT      DEFAULT NULL COMMENT '调用用户ID',
+  call_type  VARCHAR(30) NOT NULL COMMENT '调用类型：qa/extract/summary/recommend',
+  status     VARCHAR(20) NOT NULL COMMENT '调用状态：success/failed',
+  error_msg  VARCHAR(500) DEFAULT NULL COMMENT '错误信息',
+  cost_ms    INT         DEFAULT NULL COMMENT '耗时(ms)',
+  created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '调用时间',
+  PRIMARY KEY (id),
+  KEY idx_acl_time (created_at),
+  CONSTRAINT fk_acl_user FOREIGN KEY (user_id) REFERENCES t_user(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='AI调用日志表(不含原始对话)';
+
+-- ---------- 4.20 公告表 ----------
+DROP TABLE IF EXISTS t_notice;
+CREATE TABLE t_notice (
+  id         BIGINT       NOT NULL AUTO_INCREMENT COMMENT '公告ID',
+  title      VARCHAR(200) NOT NULL COMMENT '公告标题',
+  content    VARCHAR(4000) DEFAULT NULL COMMENT '公告正文',
+  enabled    TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '是否发布',
+  created_at DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='系统公告表';
+
+SET FOREIGN_KEY_CHECKS = 1;
+
+-- ============================================================
+-- 初始数据（测试账号密码均为 123456）
+-- ============================================================
+INSERT INTO t_user (id, username, password, real_name, phone, role, enabled, first_login) VALUES
+(1, 'admin',      '$2a$10$JJM6RqP8YKsRJP8qbWn0LOv2B2YGJy7UUDw9DncA9E5AF/2GfsKna', '系统管理员', '13800000000', 'admin', 1, 0),
+(2, 'patient01',  '$2a$10$JJM6RqP8YKsRJP8qbWn0LOv2B2YGJy7UUDw9DncA9E5AF/2GfsKna', '张小明',   '13800000001', 'patient', 1, 0),
+(3, 'therapist01','$2a$10$JJM6RqP8YKsRJP8qbWn0LOv2B2YGJy7UUDw9DncA9E5AF/2GfsKna', '李康复',   '13800000002', 'therapist', 1, 0),
+(4, 'therapist02','$2a$10$JJM6RqP8YKsRJP8qbWn0LOv2B2YGJy7UUDw9DncA9E5AF/2GfsKna', '王治疗',   '13800000003', 'therapist', 1, 1);
+
+INSERT INTO t_patient (id, user_id, gender, birth_date, height, weight, medical_history) VALUES
+(1, 2, '男', '2000-05-12', 175.00, 70.00, '无');
+
+INSERT INTO t_therapist (id, user_id, specialty, title, introduction, audit_status, source) VALUES
+(1, 3, '运动损伤康复', '主管康复师', '专注膝关节、踝关节运动损伤康复评估与训练指导。', 'approved', 'self_register'),
+(2, 4, '脊柱与体态康复', '康复治疗师', '颈腰椎体态评估与运动康复指导。', 'approved', 'admin_created');
+
+INSERT INTO t_dict (dict_type, dict_code, dict_name, sort) VALUES
+('specialty', 'sport_injury', '运动损伤康复', 1),
+('specialty', 'spine',        '脊柱与体态康复', 2),
+('specialty', 'post_op',      '术后康复', 3),
+('knowledge_category', 'knee',   '膝关节康复', 1),
+('knowledge_category', 'ankle',  '踝关节康复', 2),
+('knowledge_category', 'general','康复常识', 3);
+
+INSERT INTO t_notice (title, content, enabled) VALUES
+('系统使用说明', '本系统为运动康复辅助工具，AI生成内容仅供康复知识参考，不构成医疗诊断。如有严重不适请及时联系专业康复师或就医。', 1);
+
+-- 演示用康复记录（便于登录后看到数据）
+INSERT INTO t_exercise_record (patient_id, exercise_type, exercise_date, duration, intensity, remark) VALUES
+(1, '慢跑', CURDATE() - INTERVAL 3 DAY, 30, '中等', '配速6分/公里'),
+(1, '股四头肌训练', CURDATE() - INTERVAL 1 DAY, 20, '低', '不负重直腿抬高');
+
+INSERT INTO t_discomfort_record (patient_id, body_part, description, occur_time, severity, source) VALUES
+(1, '右膝外侧', '跑步后轻微酸胀，休息后缓解', NOW() - INTERVAL 2 DAY, '轻度', 'manual');
+
+-- ============================================================
+-- 建表完成校验：应返回 20
+-- SELECT COUNT(*) AS table_count FROM information_schema.tables
+--   WHERE table_schema='fitness' AND table_name LIKE 't\_%';
+-- ============================================================

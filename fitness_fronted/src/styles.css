@@ -1,0 +1,108 @@
+/* ============================================================
+   全局设计变量：以绿色为主，禁止渐变、去掉多余阴影与圆角
+   ============================================================ */
+:root {
+  --g: #2e9b62;          /* 主绿 */
+  --g-dark: #1c7348;     /* 深绿 */
+  --g-light: #edf7f1;    /* 浅绿 */
+  --b: #2563eb;          /* 管理员端蓝 */
+  --b-dark: #1b4bb5;
+  --text: #1f2d36;
+  --text-2: #5c6e7a;
+  --text-3: #93a2ad;
+  --line: #e2e9e5;
+  --bg: #f5f7f6;
+  --white: #fff;
+
+  /* Element Plus 主题覆盖：默认绿色 */
+  --el-color-primary: #2e9b62;
+  --el-color-primary-light-3: #65b78b;
+  --el-color-primary-light-5: #93d0ad;
+  --el-color-primary-light-7: #c1e4ce;
+  --el-color-primary-light-8: #d8efe1;
+  --el-color-primary-light-9: #ecf7f0;
+  --el-color-primary-dark-2: #1c7348;
+  --el-border-radius-base: 2px;
+  --el-border-radius-small: 2px;
+  --el-border-radius-round: 2px;
+  --el-font-size-base: 14px;
+}
+
+/* 管理员端切换为蓝色体系（Modal 等 Teleport 组件挂在 body 上，故放 body 类） */
+body.theme-admin {
+  --el-color-primary: #2563eb;
+  --el-color-primary-light-3: #6b98f0;
+  --el-color-primary-light-5: #9ab7f4;
+  --el-color-primary-light-7: #c5d6f8;
+  --el-color-primary-light-8: #dce8fb;
+  --el-color-primary-light-9: #eff4fe;
+  --el-color-primary-dark-2: #1b4bb5;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body, #app { height: 100%; }
+body {
+  font-family: "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+a { text-decoration: none; color: inherit; }
+ul, li { list-style: none; }
+
+/* ---------- Element Plus 扁平化 ---------- */
+.el-button { border-radius: 2px !important; box-shadow: none !important; font-weight: 400; }
+.el-input__wrapper, .el-select__wrapper, .el-textarea__inner { border-radius: 2px !important; box-shadow: 0 0 0 1px var(--line) inset !important; }
+.el-input__wrapper.is-focus, .el-select__wrapper.is-focused, .el-textarea__inner:focus { box-shadow: 0 0 0 1px var(--el-color-primary) inset !important; }
+.el-card, .el-dialog, .el-message-box, .el-popper { border-radius: 2px !important; box-shadow: none !important; }
+.el-dialog, .el-message-box { border: 1px solid var(--line); }
+.el-table { --el-table-border-color: var(--line); --el-table-header-bg-color: #f7f9f8; font-size: 13px; }
+.el-table th.el-table__cell { color: var(--text-2); font-weight: 600; }
+.el-table .cell { padding-left: 12px; padding-right: 12px; }
+.el-tabs__item { font-size: 14px; }
+.el-tabs__item.is-active { color: var(--el-color-primary); }
+.el-tabs__active-bar { background-color: var(--el-color-primary); }
+.el-tag { border-radius: 2px; }
+.el-alert { border-radius: 2px; }
+.el-message { border-radius: 2px; }
+
+/* ---------- 通用页面元素 ---------- */
+.page-title {
+  font-size: 18px; font-weight: 600; color: var(--text);
+  margin-bottom: 16px; display: flex; align-items: center; gap: 9px;
+}
+.page-title::before { content: ''; display: inline-block; width: 3px; height: 16px; background: var(--el-color-primary); }
+.page-card { background: var(--white); border: 1px solid var(--line); padding: 16px 18px; }
+.stat-card { background: var(--white); border: 1px solid var(--line); padding: 18px 12px; text-align: center; }
+.stat-number { font-size: 28px; font-weight: 600; color: var(--el-color-primary); line-height: 1.2; }
+.stat-label { font-size: 13px; color: var(--text-2); margin-top: 6px; }
+.toolbar { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; align-items: center; }
+.demo-tip { color: var(--text-3); font-size: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); line-height: 1.6; }
+.text-muted { color: var(--text-2); }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- 工作台布局公共样式（康复师端 / 管理员端共用） ---------- */
+.ws-shell { height: 100%; display: flex; }
+.ws-side { width: 210px; flex-shrink: 0; background: #fff; border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.ws-logo { height: 62px; display: flex; align-items: center; gap: 10px; padding: 0 16px; background: var(--g-light); border-bottom: 1px solid #d9ecdf; }
+.ws-logo-mark { width: 32px; height: 32px; background: var(--g); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 700; }
+.ws-logo-text { display: flex; flex-direction: column; line-height: 1.25; }
+.ws-logo-text strong { font-size: 15px; color: var(--g-dark); }
+.ws-logo-text small { font-size: 11px; color: var(--text-3); margin-top: 2px; }
+.ws-menu { padding: 12px 0; flex: 1; }
+.ws-menu a { position: relative; height: 44px; display: flex; align-items: center; gap: 11px; padding: 0 20px; color: var(--text-2); font-size: 14px; border-left: 3px solid transparent; }
+.ws-menu a:hover { background: #f5faf7; color: var(--g-dark); }
+.ws-menu a.active { background: var(--g-light); color: var(--g-dark); font-weight: 600; border-left-color: var(--g); }
+.ws-menu .el-icon { font-size: 17px; }
+.ws-side-foot { padding: 14px; text-align: center; font-size: 11px; color: var(--text-3); border-top: 1px solid var(--line); }
+.ws-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ws-header { height: 56px; flex-shrink: 0; background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; padding: 0 22px; }
+.ws-crumb { font-size: 14px; color: var(--text-2); }
+.ws-crumb span { margin: 0 8px; color: var(--text-3); }
+.ws-header-right { display: flex; align-items: center; gap: 18px; font-size: 13px; color: var(--text-2); }
+.ws-status { display: flex; align-items: center; gap: 6px; }
+.ws-status i { width: 7px; height: 7px; background: var(--g); border-radius: 50%; }
+.ws-user { color: var(--text); font-weight: 500; }
+.ws-logout { border: 0; background: none; color: var(--g); cursor: pointer; font-size: 13px; padding: 0; }
+.ws-content { flex: 1; overflow: auto; padding: 18px 22px 30px; background: var(--bg); }
