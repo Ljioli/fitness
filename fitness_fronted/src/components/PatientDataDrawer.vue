@@ -1,12 +1,12 @@
 <template>
-  <el-drawer :model-value="modelValue" @update:model-value="$emit('update:modelValue', $event)" title="患者授权数据查看" size="560px">
+  <el-drawer :model-value="modelValue" @update:model-value="$emit('update:modelValue', $event)" title="患者授权数据查看" size="640px">
     <div v-loading="loading" class="pd-wrap">
       <template v-if="detail">
         <div class="pd-head">
           <strong>{{ detail.request?.patientName || '患者' }}</strong>
           <el-tag size="small" :type="detail.request?.status === 'completed' ? 'info' : 'success'">{{ detail.request?.statusText }}</el-tag>
         </div>
-        <p class="pd-note">申请 #{{ detail.request?.id }} · 本次授权范围：{{ detail.request?.authScope || '基本资料' }} · 仅展示本次申请授权的数据（运动/不适记录限近 30 天）</p>
+        <p class="pd-note">申请 #{{ detail.request?.id }} · 本次授权范围：{{ detail.request?.authScope || '基本资料（含康复档案）' }} · 仅展示本次申请授权的数据（运动/不适记录限近 30 天）</p>
 
         <div v-if="detail.data?.basic" class="pd-section">
           <div class="pd-title">基本资料</div>
@@ -20,15 +20,57 @@
           </div>
         </div>
 
+        <div v-if="detail.data?.basic" class="pd-section">
+          <div class="pd-title">
+            当前康复档案
+            <span class="pd-title-tag" :class="{ ok: detail.data.basic.profileCompleted }">
+              {{ detail.data.basic.profileCompleted ? '核心必填已完善' : '待完善' }}
+            </span>
+          </div>
+          <p v-if="detail.data.basic.rehabSummary" class="pd-summary">{{ detail.data.basic.rehabSummary }}</p>
+          <p v-if="detail.data.basic.rehabStartDate" class="pd-week">起算日期：{{ detail.data.basic.rehabStartDate }} · {{ detail.data.basic.rehabStatusText }}</p>
+          <p v-else class="pd-week">患者尚未填写受伤日期或手术日期，暂不计算康复周数。</p>
+          <div class="pd-grid">
+            <div><span>受伤部位</span><strong>{{ detail.data.basic.injuryPartText || '—' }}</strong></div>
+            <div><span>康复阶段</span><strong>{{ detail.data.basic.rehabStageText || '—' }}</strong></div>
+            <div><span>损伤类型</span><strong>{{ detail.data.basic.injuryType || '—' }}</strong></div>
+            <div><span>受伤日期</span><strong>{{ detail.data.basic.injuryDate || '—' }}</strong></div>
+            <div><span>手术日期</span><strong>{{ detail.data.basic.surgeryDate || '—' }}</strong></div>
+            <div><span>档案完整度</span><strong>{{ detail.data.basic.completeness?.percent ?? 0 }}%</strong></div>
+            <div class="span-2"><span>康复目标</span><strong>{{ detail.data.basic.rehabGoal || '—' }}</strong></div>
+            <div class="span-2"><span>当前主要症状</span><strong>{{ detail.data.basic.currentSymptoms || '—' }}</strong></div>
+            <div class="span-2"><span>禁忌事项</span><strong>{{ detail.data.basic.contraindications || '—' }}</strong></div>
+            <div class="span-2"><span>过敏史</span><strong>{{ detail.data.basic.allergyHistory || '—' }}</strong></div>
+          </div>
+          <div v-if="!detail.data.basic.profileCompleted" class="pd-empty pd-not-auth">
+            患者尚未完善受伤部位、损伤类型、康复阶段等核心康复档案信息
+          </div>
+        </div>
+
         <div class="pd-section">
           <div class="pd-title">近 30 天运动记录</div>
           <template v-if="detail.data?.exercises">
             <el-table v-if="detail.data.exercises.length" :data="detail.data.exercises" border size="small">
-              <el-table-column prop="exerciseDate" label="日期" width="100" />
-              <el-table-column prop="exerciseType" label="项目" />
-              <el-table-column prop="duration" label="时长(分)" width="80" />
-              <el-table-column prop="intensity" label="强度" width="86" />
-              <el-table-column prop="remark" label="备注" show-overflow-tooltip />
+              <el-table-column prop="exerciseDate" label="日期" width="98" />
+              <el-table-column label="项目 / 训练反应" min-width="180">
+                <template #default="{ row }">
+                  <div class="cell-main">{{ row.exerciseType || '—' }}</div>
+                  <div class="cell-sub">{{ exerciseLine(row) }}</div>
+                  <div v-if="painLine(row)" class="cell-sub">{{ painLine(row) }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column label="强度 / 完成" width="96">
+                <template #default="{ row }">
+                  <div>{{ row.intensityText || '未填写' }}</div>
+                  <div class="cell-sub">{{ row.completionStatusText || '未填写' }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column label="备注 / 停止原因" min-width="120">
+                <template #default="{ row }">
+                  <div v-if="row.stopReason" class="cell-sub">停止原因：{{ row.stopReason }}</div>
+                  <div>{{ row.remark || '—' }}</div>
+                </template>
+              </el-table-column>
             </el-table>
             <div v-else class="pd-empty">近 30 天暂无运动记录</div>
           </template>
@@ -39,12 +81,31 @@
           <div class="pd-title">近 30 天不适记录</div>
           <template v-if="detail.data?.discomforts">
             <el-table v-if="detail.data.discomforts.length" :data="detail.data.discomforts" border size="small">
-              <el-table-column prop="occurTime" label="发生时间" width="140">
-                <template #default="{ row }">{{ fmtDateTime(row.occurTime) }}</template>
+              <el-table-column label="发生时间" width="108">
+                <template #default="{ row }">{{ fmtDateTime(row.occurTime) || '—' }}</template>
               </el-table-column>
-              <el-table-column prop="bodyPart" label="部位" width="90" />
-              <el-table-column prop="severity" label="程度" width="66" />
-              <el-table-column prop="description" label="描述" show-overflow-tooltip />
+              <el-table-column label="部位 / 症状 / 程度" min-width="130">
+                <template #default="{ row }">
+                  <div class="cell-main">{{ row.bodyPart || '—' }}</div>
+                  <div class="cell-sub">{{ row.symptomTypeText || '症状未填' }} · {{ row.severityText || '程度未填' }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column label="疼痛 / 持续 / 场景" width="120">
+                <template #default="{ row }">
+                  <div>{{ row.painScore != null ? `疼痛 ${row.painScore}/10` : '疼痛未记录' }}</div>
+                  <div class="cell-sub">{{ row.durationMinutes != null ? `持续 ${row.durationMinutes} 分钟` : '持续时间未填' }}</div>
+                  <div class="cell-sub">{{ row.triggerSceneText || '场景未填' }}</div>
+                </template>
+              </el-table-column>
+              <el-table-column label="关联运动 / 描述" min-width="140">
+                <template #default="{ row }">
+                  <div v-if="row.linkedExerciseType" class="cell-sub">关联运动：{{ row.linkedExerciseType }}</div>
+                  <div v-else-if="row.exerciseRecordId" class="cell-sub">已关联运动（未授权查看运动详情）</div>
+                  <div v-if="row.description">{{ row.description }}</div>
+                  <div v-if="row.remark" class="cell-sub">备注：{{ row.remark }}</div>
+                  <span v-if="!row.linkedExerciseType && !row.exerciseRecordId && !row.description && !row.remark">—</span>
+                </template>
+              </el-table-column>
             </el-table>
             <div v-else class="pd-empty">近 30 天暂无不适记录</div>
           </template>
@@ -75,6 +136,23 @@ defineEmits(['update:modelValue'])
 const loading = ref(false)
 const detail = ref(null)
 
+function exerciseLine(row) {
+  const parts = []
+  if (row.duration != null) parts.push(`${row.duration} 分钟`)
+  if (row.sets != null) parts.push(`${row.sets} 组`)
+  if (row.reps != null) parts.push(`每组 ${row.reps} 次`)
+  return parts.length ? parts.join(' · ') : '时长/组次未填'
+}
+
+function painLine(row) {
+  const parts = []
+  if (row.painBefore != null || row.painAfter != null) {
+    parts.push(`疼痛 ${row.painBefore ?? '—'} → ${row.painAfter ?? '—'}`)
+  }
+  if (row.rpe != null) parts.push(`疲劳 ${row.rpe}/10`)
+  return parts.join(' · ')
+}
+
 watch(() => [props.modelValue, props.requestId], async ([open, id]) => {
   if (!open || !id) return
   loading.value = true
@@ -95,7 +173,11 @@ watch(() => [props.modelValue, props.requestId], async ([open, id]) => {
 .pd-head strong { font-size: 17px; }
 .pd-note { font-size: 12px; color: var(--text-3); line-height: 1.7; margin: 8px 0 16px; }
 .pd-section { margin-bottom: 20px; }
-.pd-title { font-size: 13.5px; font-weight: 600; color: var(--text); padding-left: 9px; border-left: 3px solid var(--g); margin-bottom: 10px; }
+.pd-title { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--text); padding-left: 9px; border-left: 3px solid var(--g); margin-bottom: 10px; }
+.pd-title-tag { padding: 1px 7px; border: 1px solid #f0d39a; border-radius: 2px; background: #fff7e6; color: #a66a00; font-size: 10.5px; font-weight: 400; }
+.pd-title-tag.ok { border-color: #cfe6d7; background: var(--g-light); color: var(--g-dark); }
+.pd-summary { margin-bottom: 6px; font-size: 13px; font-weight: 600; line-height: 1.7; color: var(--g-dark); word-break: break-word; }
+.pd-week { margin-bottom: 10px; font-size: 11.5px; line-height: 1.7; color: var(--text-3); }
 .pd-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
 .pd-grid > div { background: #f8faf9; border: 1px solid var(--line); padding: 8px 12px; }
 .pd-grid .span-2 { grid-column: 1 / -1; }
@@ -104,4 +186,6 @@ watch(() => [props.modelValue, props.requestId], async ([open, id]) => {
 .pd-empty { font-size: 12.5px; color: var(--text-3); padding: 14px; text-align: center; background: #f8faf9; border: 1px dashed var(--line); }
 .pd-not-auth { color: #b3702a; background: #fdf9ec; border-color: #e5c76b; }
 .pd-desc { font-size: 13px; line-height: 1.8; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.cell-main { font-size: 12.5px; line-height: 1.6; color: var(--text); word-break: break-word; }
+.cell-sub { margin-top: 2px; font-size: 11.5px; line-height: 1.55; color: var(--text-2); word-break: break-word; }
 </style>

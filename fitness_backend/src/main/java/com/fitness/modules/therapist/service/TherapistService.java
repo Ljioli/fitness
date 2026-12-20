@@ -25,6 +25,8 @@ import com.fitness.mapper.HelpRequestMapper;
 import com.fitness.mapper.PatientMapper;
 import com.fitness.mapper.TherapistMapper;
 import com.fitness.mapper.UserMapper;
+import com.fitness.modules.patient.service.RehabProfileSupport;
+import com.fitness.modules.patient.service.RehabRecordSupport;
 import com.fitness.modules.therapist.dto.TherapistProfileRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -55,6 +57,8 @@ public class TherapistService {
     private final ExerciseRecordMapper exerciseRecordMapper;
     private final DiscomfortRecordMapper discomfortRecordMapper;
     private final DictMapper dictMapper;
+    private final RehabProfileSupport rehabProfileSupport;
+    private final RehabRecordSupport rehabRecordSupport;
 
     private static final Set<String> ALL_STATUS = Set.of("pending", "accepted", "serving", "completed", "rejected");
 
@@ -219,7 +223,7 @@ public class TherapistService {
 
     /**
      * 查看患者数据：仅在当前康复师与该患者存在服务关系，且按申请授权范围返回数据。
-     * 授权范围：basic 基本资料；exercise 近30天运动记录；discomfort 近30天不适记录。
+     * 授权范围：basic 基本资料（含当前康复档案）；exercise 近30天运动记录；discomfort 近30天不适记录。
      */
     public Map<String, Object> patientData(Long userId, Long requestId) {
         Therapist therapist = requireTherapist(userId);
@@ -244,8 +248,12 @@ public class TherapistService {
         basic.put("height", patient.getHeight());
         basic.put("weight", patient.getWeight());
         basic.put("medicalHistory", patient.getMedicalHistory());
+        // 当前康复档案属于基本资料（默认授权），仅在申请受理/完成后可查看
+        basic.putAll(rehabProfileSupport.rehabFields(patient));
         data.put("basic", basic);
 
+        // 仅用于在已授权运动记录时，为不适记录补充关联运动名称
+        Map<Long, String> exerciseNames = new LinkedHashMap<>();
         if (types.contains("exercise")) {
             List<Map<String, Object>> exercises = exerciseRecordMapper.selectList(new LambdaQueryWrapper<ExerciseRecord>()
                             .eq(ExerciseRecord::getPatientId, patient.getId())
@@ -253,12 +261,24 @@ public class TherapistService {
                             .orderByDesc(ExerciseRecord::getExerciseDate)
                             .orderByDesc(ExerciseRecord::getId)).stream()
                     .map(e -> {
+                        String displayName = rehabRecordSupport.exerciseDisplay(e);
+                        exerciseNames.put(e.getId(), displayName);
                         Map<String, Object> m = new LinkedHashMap<>();
                         m.put("id", e.getId());
-                        m.put("exerciseType", e.getExerciseType());
+                        m.put("exerciseCode", e.getExerciseCode());
+                        m.put("exerciseType", displayName);
                         m.put("exerciseDate", e.getExerciseDate());
                         m.put("duration", e.getDuration());
+                        m.put("sets", e.getSets());
+                        m.put("reps", e.getReps());
                         m.put("intensity", e.getIntensity());
+                        m.put("intensityText", rehabRecordSupport.textOf(RehabRecordSupport.DICT_INTENSITY, e.getIntensity()));
+                        m.put("rpe", e.getRpe());
+                        m.put("painBefore", e.getPainBefore());
+                        m.put("painAfter", e.getPainAfter());
+                        m.put("completionStatus", e.getCompletionStatus());
+                        m.put("completionStatusText", rehabRecordSupport.textOf(RehabRecordSupport.DICT_COMPLETION, e.getCompletionStatus()));
+                        m.put("stopReason", e.getStopReason());
                         m.put("remark", e.getRemark());
                         return m;
                     }).collect(Collectors.toList());
@@ -273,10 +293,25 @@ public class TherapistService {
                     .map(d -> {
                         Map<String, Object> m = new LinkedHashMap<>();
                         m.put("id", d.getId());
-                        m.put("bodyPart", d.getBodyPart());
+                        m.put("exerciseRecordId", d.getExerciseRecordId());
+                        m.put("linkedExerciseType", d.getExerciseRecordId() == null ? null
+                                : exerciseNames.get(d.getExerciseRecordId()));
+                        String bodyPartCode = d.getBodyPartCode();
+                        if (bodyPartCode == null || bodyPartCode.isBlank()) {
+                            bodyPartCode = rehabRecordSupport.inferBodyPartCode(d.getBodyPart());
+                        }
+                        m.put("bodyPartCode", bodyPartCode);
+                        m.put("bodyPart", rehabRecordSupport.bodyPartDisplay(d));
+                        m.put("symptomType", d.getSymptomType());
+                        m.put("symptomTypeText", rehabRecordSupport.textOf(RehabRecordSupport.DICT_SYMPTOM, d.getSymptomType()));
                         m.put("description", d.getDescription());
                         m.put("occurTime", d.getOccurTime());
                         m.put("severity", d.getSeverity());
+                        m.put("severityText", rehabRecordSupport.textOf(RehabRecordSupport.DICT_SEVERITY, d.getSeverity()));
+                        m.put("painScore", d.getPainScore());
+                        m.put("durationMinutes", d.getDurationMinutes());
+                        m.put("triggerScene", d.getTriggerScene());
+                        m.put("triggerSceneText", rehabRecordSupport.textOf(RehabRecordSupport.DICT_TRIGGER, d.getTriggerScene()));
                         m.put("remark", d.getRemark());
                         return m;
                     }).collect(Collectors.toList());
@@ -431,6 +466,10 @@ public class TherapistService {
         m.put("completedAt", r.getCompletedAt());
         m.put("guidance", guidance == null ? null : guidance.getContent());
         m.put("guidanceUpdatedAt", guidance == null ? null : guidance.getUpdatedAt());
+        // 康复档案仅在受理后向康复师展示摘要，待处理/已拒绝申请不泄露档案信息
+        boolean authorized = !"pending".equals(r.getStatus()) && !"rejected".equals(r.getStatus());
+        m.put("rehabSummary", authorized ? rehabProfileSupport.rehabSummary(patient) : null);
+        m.put("rehabCompleted", authorized && rehabProfileSupport.isCoreComplete(patient));
         return m;
     }
 

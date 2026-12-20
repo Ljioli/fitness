@@ -86,6 +86,7 @@ public class AuthServiceImpl implements AuthService {
         patient.setUserId(user.getId());
         patient.setGender(request.getGender());
         patient.setMedicalHistory(request.getMedicalHistory());
+        patient.setProfileCompleted(0);
         patientMapper.insert(patient);
     }
 

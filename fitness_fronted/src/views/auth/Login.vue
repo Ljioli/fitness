@@ -62,6 +62,7 @@ import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '../../store/user'
+import { getPatientProfile } from '../../api/patient'
 
 const router = useRouter()
 const store = useUserStore()
@@ -81,6 +82,18 @@ async function doLogin(username, password) {
     ElMessage.success(`欢迎，${data.realName}`)
     if (data.needChangePassword) {
       router.push('/change-password')
+    } else if (data.role === 'patient') {
+      // 首次登录且康复档案未完善时，引导先到康复档案页；不锁死其他功能
+      let profile = null
+      try {
+        profile = await getPatientProfile()
+      } catch (e) { /* 读取失败则按默认首页进入 */ }
+      if (profile && profile.profileCompleted === false) {
+        ElMessage.info('请先完善康复档案（核心必填：受伤部位、损伤类型、康复阶段）')
+        router.push({ path: '/patient/profile', query: { tab: 'rehab', guide: '1' } })
+      } else {
+        router.push('/patient/home')
+      }
     } else {
       router.push('/' + data.role + '/home')
     }

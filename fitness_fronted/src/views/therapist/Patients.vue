@@ -16,6 +16,9 @@
         <el-table-column prop="patientName" label="患者" width="110" />
         <el-table-column prop="description" label="求助描述" min-width="180" show-overflow-tooltip />
         <el-table-column prop="authScope" label="本次授权范围" width="190" show-overflow-tooltip />
+        <el-table-column label="康复档案摘要" width="190" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.rehabSummary || '患者未完善档案' }}</template>
+        </el-table-column>
         <el-table-column prop="statusText" label="服务状态" width="90" />
         <el-table-column label="受理时间" width="150">
           <template #default="{ row }">{{ fmtDateTime(row.acceptedAt) }}</template>
@@ -32,7 +35,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <div class="demo-tip">访问权限绑定具体申请，不因曾建立服务关系而继承其他申请的授权；服务完成后会话只读。</div>
+      <div class="demo-tip">访问权限绑定具体申请，不因曾建立服务关系而继承其他申请的授权；基本资料默认包含当前康复档案摘要；服务完成后会话只读。</div>
     </div>
 
     <el-dialog v-model="guidanceVisible" title="填写康复指导建议" width="520px">

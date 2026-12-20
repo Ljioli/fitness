@@ -54,7 +54,7 @@
             </div>
             <div class="td-case">
               <div class="td-case-head"><h3>数据授权与查看</h3></div>
-              <p>基本资料默认授权；您可自主选择是否授权近 30 天运动记录、不适记录，便于康复师评估您的情况。</p>
+              <p>基本资料（含当前康复档案）默认授权；您可自主选择是否授权近 30 天运动记录、不适记录，便于康复师评估您的情况。</p>
             </div>
             <div class="td-case">
               <div class="td-case-head"><h3>在线沟通与指导建议</h3></div>
@@ -81,7 +81,7 @@
             </div>
             <div class="td-step active">
               <i>2</i>
-              <div><strong>授予数据权限</strong><p>自主选择是否授权运动与不适记录</p></div>
+              <div><strong>授予数据权限</strong><p>基本资料含康复档案默认授权，运动与不适记录自选</p></div>
             </div>
             <div class="td-step">
               <i>3</i>
@@ -95,6 +95,19 @@
             <span>{{ desc.length }}/1000</span>
           </div>
 
+          <div class="td-rehab">
+            <div class="td-rehab-title">当前康复档案摘要</div>
+            <template v-if="profile?.rehabSummary">
+              <strong>{{ profile.rehabSummary }}</strong>
+              <p>提交申请后，康复师受理时可在授权数据中查看当前康复档案（受伤部位、损伤类型、康复阶段、日期、目标、症状、禁忌、过敏史等）。</p>
+            </template>
+            <template v-else>
+              <p>{{ profile?.profileCompleted === false ? '您尚未完善康复档案，提交申请时暂无档案摘要可带入。完善后可自动展示。' : '正在读取康复档案…' }}</p>
+              <button v-if="profile?.profileCompleted === false" type="button" class="td-rehab-link"
+                @click="$router.push('/patient/profile?tab=rehab')">去完善康复档案 →</button>
+            </template>
+          </div>
+
           <div class="td-auth">
             <div class="td-auth-title">
               <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -105,8 +118,8 @@
             </div>
             <div class="td-auth-row">
               <div class="td-auth-text">
-                <strong>基本资料</strong>
-                <p>姓名、性别、出生日期、身高体重、既往病史（默认授权）</p>
+                <strong>基本资料（含当前康复档案）</strong>
+                <p>姓名、性别、出生日期、身高体重、既往病史，以及受伤部位、损伤类型、康复阶段、康复目标、禁忌等当前康复档案信息（默认授权）</p>
               </div>
               <el-tag size="small" type="success">已授权</el-tag>
             </div>
@@ -149,11 +162,12 @@
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getTherapistDetail, createHelpRequest } from '../../api/patient'
+import { getTherapistDetail, getPatientProfile, createHelpRequest } from '../../api/patient'
 
 const route = useRoute()
 const router = useRouter()
 const doctor = ref(null)
+const profile = ref(null)
 const loading = ref(true)
 const submitting = ref(false)
 const desc = ref('')
@@ -163,13 +177,17 @@ const discomfortAuth = ref(true)
 async function load() {
   loading.value = true
   doctor.value = null
-  try {
-    doctor.value = await getTherapistDetail(route.params.id)
-  } catch (e) {
-    doctor.value = null
-  } finally {
-    loading.value = false
+  const [doctorRes, profileRes] = await Promise.allSettled([
+    getTherapistDetail(route.params.id),
+    getPatientProfile()
+  ])
+  if (doctorRes.status === 'fulfilled') {
+    doctor.value = doctorRes.value
   }
+  if (profileRes.status === 'fulfilled') {
+    profile.value = profileRes.value || null
+  }
+  loading.value = false
 }
 
 async function submit() {
@@ -253,6 +271,12 @@ onMounted(load)
 .td-textarea textarea { width: 100%; height: 92px; border: 0; outline: none; resize: none; background: transparent; font-size: 12px; line-height: 1.7; color: var(--text); font-family: inherit; }
 .td-textarea textarea::placeholder { color: var(--text-3); }
 .td-textarea > span { position: absolute; right: 10px; bottom: 7px; font-size: 10.5px; color: var(--text-3); }
+
+.td-rehab { margin-top: 12px; padding: 12px 14px; background: #f7faf8; border: 1px solid var(--line); border-radius: 6px; }
+.td-rehab-title { font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+.td-rehab strong { display: block; margin-top: 5px; font-size: 13px; line-height: 1.6; color: var(--g-dark); word-break: break-word; }
+.td-rehab p { margin-top: 5px; font-size: 11px; line-height: 1.65; color: var(--text-3); word-break: break-word; }
+.td-rehab-link { min-height: 32px; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--g-dark); font-family: inherit; font-size: 12px; cursor: pointer; }
 
 .td-auth { margin-top: 12px; padding: 14px; background: #eef8f2; border: 1px solid #d9eee2; border-radius: 6px; }
 .td-auth-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--g-dark); }

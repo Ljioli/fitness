@@ -32,6 +32,7 @@
           <div class="req-desc">{{ r.description }}</div>
           <div class="req-meta">
             <span>授权范围：{{ r.authScope }}</span>
+            <span>康复档案摘要：{{ r.rehabSummary || '暂未完善' }}</span>
             <span>提交时间：{{ fmtDateTime(r.createdAt) }}</span>
             <span v-if="r.acceptedAt">受理时间：{{ fmtDateTime(r.acceptedAt) }}</span>
             <span v-if="r.completedAt">完成时间：{{ fmtDateTime(r.completedAt) }}</span>
@@ -55,7 +56,7 @@
       </div>
     </div>
     <div v-if="!loading && filtered.length===0" class="empty">该状态下暂无申请</div>
-    <div class="demo-tip">待处理申请可撤回；受理后康复师将按您授权的范围查看数据；服务完成后聊天记录保留为只读，被拒后可重新选择其他康复师。</div>
+    <div class="demo-tip">待处理申请可撤回；受理后康复师将按您授权的范围查看数据（基本资料默认包含当前康复档案摘要）；服务完成后聊天记录保留为只读，被拒后可重新选择其他康复师。</div>
   </div>
 </template>
 
@@ -146,7 +147,7 @@ onMounted(load)
 .status.rejected { color: #c0392b; border-color: #e9b3ac; background: #fdf1ef; }
 .req-body { margin: 14px 0; }
 .req-desc { font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
-.req-meta { display: flex; gap: 24px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: var(--text-2); }
+.req-meta { display: flex; gap: 10px 24px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: var(--text-2); }
 .reject-box { margin-top: 12px; padding: 10px 12px; background: #fdf1ef; border: 1px solid #f0cdc8; color: #a93226; font-size: 12.5px; line-height: 1.7; }
 .guidance-box { margin-top: 12px; padding: 12px 14px; background: #f2f8f4; border: 1px solid #cfe6d7; }
 .guidance-title { font-size: 12.5px; font-weight: 600; color: var(--g-dark); margin-bottom: 6px; }

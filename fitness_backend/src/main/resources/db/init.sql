@@ -41,6 +41,16 @@ CREATE TABLE t_patient (
   height         DECIMAL(5,2) DEFAULT NULL COMMENT '身高(cm)',
   weight         DECIMAL(5,2) DEFAULT NULL COMMENT '体重(kg)',
   medical_history VARCHAR(500) DEFAULT NULL COMMENT '既往病史',
+  injury_part    VARCHAR(50)  DEFAULT NULL COMMENT '受伤部位字典编码',
+  injury_type    VARCHAR(100) DEFAULT NULL COMMENT '损伤/诊断名称',
+  injury_date    DATE         DEFAULT NULL COMMENT '受伤日期',
+  surgery_date   DATE         DEFAULT NULL COMMENT '手术日期',
+  rehab_stage    VARCHAR(30)  DEFAULT NULL COMMENT '康复阶段字典编码',
+  rehab_goal     VARCHAR(500) DEFAULT NULL COMMENT '康复目标',
+  contraindications VARCHAR(500) DEFAULT NULL COMMENT '禁忌事项',
+  current_symptoms VARCHAR(500) DEFAULT NULL COMMENT '当前主要症状',
+  allergy_history VARCHAR(255) DEFAULT NULL COMMENT '过敏史',
+  profile_completed TINYINT   NOT NULL DEFAULT 0 COMMENT '档案是否完善：0否 1是',
   created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),
@@ -138,33 +148,54 @@ CREATE TABLE t_chat_message (
 -- ---------- 4.8 运动记录表 ----------
 DROP TABLE IF EXISTS t_exercise_record;
 CREATE TABLE t_exercise_record (
-  id            BIGINT      NOT NULL AUTO_INCREMENT COMMENT '记录ID',
-  patient_id    BIGINT      NOT NULL COMMENT '患者ID',
-  exercise_type VARCHAR(50) NOT NULL COMMENT '运动项目',
-  exercise_date DATE        NOT NULL COMMENT '运动日期',
-  duration      INT         DEFAULT NULL COMMENT '运动时长(分钟)',
-  intensity     VARCHAR(20) DEFAULT NULL COMMENT '运动强度',
-  remark        VARCHAR(500) DEFAULT NULL COMMENT '备注',
-  created_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  id                BIGINT      NOT NULL AUTO_INCREMENT COMMENT '记录ID',
+  patient_id        BIGINT      NOT NULL COMMENT '患者ID',
+  exercise_code     VARCHAR(50) DEFAULT NULL COMMENT '运动项目字典编码(exercise_item)',
+  exercise_type     VARCHAR(50) NOT NULL COMMENT '运动项目中文名/其他补充说明',
+  exercise_date     DATE        NOT NULL COMMENT '运动日期',
+  duration          INT         DEFAULT NULL COMMENT '运动时长(分钟)',
+  sets              INT         DEFAULT NULL COMMENT '组数',
+  reps              INT         DEFAULT NULL COMMENT '每组次数',
+  intensity         VARCHAR(20) DEFAULT NULL COMMENT '运动强度编码：low/medium/high',
+  rpe               INT         DEFAULT NULL COMMENT '主观疲劳度(1-10)',
+  pain_before       INT         DEFAULT NULL COMMENT '训练前疼痛评分(0-10)',
+  pain_after        INT         DEFAULT NULL COMMENT '训练后疼痛评分(0-10)',
+  completion_status VARCHAR(20) DEFAULT NULL COMMENT '完成情况编码：completed/partial/stopped',
+  stop_reason       VARCHAR(500) DEFAULT NULL COMMENT '未完成或中途停止原因',
+  remark            VARCHAR(500) DEFAULT NULL COMMENT '备注',
+  created_at        DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at        DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  deleted           TINYINT     NOT NULL DEFAULT 0 COMMENT '软删除标记：0未删除 1已删除',
   PRIMARY KEY (id),
   KEY idx_ex_patient_date (patient_id, exercise_date),
+  KEY idx_ex_patient_date_del (patient_id, exercise_date, deleted),
   CONSTRAINT fk_ex_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='运动记录表';
 
 -- ---------- 4.9 不适记录表 ----------
 DROP TABLE IF EXISTS t_discomfort_record;
 CREATE TABLE t_discomfort_record (
-  id          BIGINT       NOT NULL AUTO_INCREMENT COMMENT '记录ID',
-  patient_id  BIGINT       NOT NULL COMMENT '患者ID',
-  body_part   VARCHAR(50)  NOT NULL COMMENT '不适部位',
-  description VARCHAR(1000) DEFAULT NULL COMMENT '具体描述',
-  occur_time  DATETIME     DEFAULT NULL COMMENT '发生时间',
-  severity    VARCHAR(20)  DEFAULT NULL COMMENT '程度自述',
-  source      VARCHAR(20)  NOT NULL DEFAULT 'manual' COMMENT '来源：manual/ai_confirmed',
-  remark      VARCHAR(500) DEFAULT NULL COMMENT '备注',
-  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  id                 BIGINT       NOT NULL AUTO_INCREMENT COMMENT '记录ID',
+  patient_id         BIGINT       NOT NULL COMMENT '患者ID',
+  exercise_record_id BIGINT       DEFAULT NULL COMMENT '关联运动记录ID，空表示独立不适记录',
+  body_part          VARCHAR(50)  NOT NULL COMMENT '不适部位中文展示/其他补充说明',
+  body_part_code     VARCHAR(50)  DEFAULT NULL COMMENT '不适部位字典编码(复用 injury_part)',
+  symptom_type       VARCHAR(30)  DEFAULT NULL COMMENT '症状类型编码(symptom_type)',
+  pain_score         INT          DEFAULT NULL COMMENT '疼痛评分(0-10)',
+  duration_minutes   INT          DEFAULT NULL COMMENT '持续时间(分钟)',
+  trigger_scene      VARCHAR(30)  DEFAULT NULL COMMENT '触发场景编码(trigger_scene)',
+  description        VARCHAR(1000) DEFAULT NULL COMMENT '具体描述',
+  occur_time         DATETIME     DEFAULT NULL COMMENT '发生时间',
+  severity           VARCHAR(20)  DEFAULT NULL COMMENT '严重程度编码：mild/moderate/severe',
+  source             VARCHAR(20)  NOT NULL DEFAULT 'manual' COMMENT '来源：manual/ai_confirmed',
+  remark             VARCHAR(500) DEFAULT NULL COMMENT '备注',
+  created_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  deleted            TINYINT      NOT NULL DEFAULT 0 COMMENT '软删除标记：0未删除 1已删除',
   PRIMARY KEY (id),
   KEY idx_dis_patient_time (patient_id, occur_time),
+  KEY idx_dis_exercise (exercise_record_id),
+  KEY idx_dis_patient_time_del (patient_id, occur_time, deleted),
   CONSTRAINT fk_dis_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='不适记录表';
 
@@ -277,7 +308,7 @@ CREATE TABLE t_knowledge_chunk (
 DROP TABLE IF EXISTS t_dict;
 CREATE TABLE t_dict (
   id        BIGINT      NOT NULL AUTO_INCREMENT COMMENT '字典ID',
-  dict_type VARCHAR(50) NOT NULL COMMENT '字典类型：specialty/knowledge_category',
+  dict_type VARCHAR(50) NOT NULL COMMENT '字典类型：specialty/knowledge_category/injury_part/rehab_stage',
   dict_code VARCHAR(50) NOT NULL COMMENT '字典编码',
   dict_name VARCHAR(100) NOT NULL COMMENT '字典名称',
   sort      INT         NOT NULL DEFAULT 0 COMMENT '显示顺序',
@@ -336,8 +367,13 @@ INSERT INTO t_user (id, username, password, real_name, phone, role, enabled, fir
 (3, 'therapist01','$2a$10$JJM6RqP8YKsRJP8qbWn0LOv2B2YGJy7UUDw9DncA9E5AF/2GfsKna', '李康复',   '13800000002', 'therapist', 1, 0),
 (4, 'therapist02','$2a$10$JJM6RqP8YKsRJP8qbWn0LOv2B2YGJy7UUDw9DncA9E5AF/2GfsKna', '王治疗',   '13800000003', 'therapist', 1, 1);
 
-INSERT INTO t_patient (id, user_id, gender, birth_date, height, weight, medical_history) VALUES
-(1, 2, '男', '2000-05-12', 175.00, 70.00, '无');
+INSERT INTO t_patient (id, user_id, gender, birth_date, height, weight, medical_history,
+  injury_part, injury_type, injury_date, surgery_date, rehab_stage,
+  rehab_goal, contraindications, current_symptoms, allergy_history, profile_completed) VALUES
+(1, 2, '男', '2000-05-12', 175.00, 70.00, '无',
+  'knee', '前交叉韧带重建术后', CURDATE() - INTERVAL 75 DAY, CURDATE() - INTERVAL 33 DAY, 'recovery',
+  '恢复日常行走与上下楼梯，逐步重返慢跑', '避免深蹲超过90度、避免急停急转及负重跳跃',
+  '训练后右膝偶有轻微酸胀，休息后缓解', '无已知药物过敏', 1);
 
 INSERT INTO t_therapist (id, user_id, specialty, title, introduction, audit_status, source) VALUES
 (1, 3, '运动损伤康复', '主管康复师', '专注膝关节、踝关节运动损伤康复评估与训练指导。', 'approved', 'self_register'),
@@ -349,18 +385,69 @@ INSERT INTO t_dict (dict_type, dict_code, dict_name, sort) VALUES
 ('specialty', 'post_op',      '术后康复', 3),
 ('knowledge_category', 'knee',   '膝关节康复', 1),
 ('knowledge_category', 'ankle',  '踝关节康复', 2),
-('knowledge_category', 'general','康复常识', 3);
+('knowledge_category', 'general','康复常识', 3),
+('injury_part', 'knee',      '膝关节',   1),
+('injury_part', 'ankle',     '踝关节',   2),
+('injury_part', 'shoulder',  '肩关节',   3),
+('injury_part', 'lumbar',    '腰部',     4),
+('injury_part', 'cervical',  '颈部',     5),
+('injury_part', 'elbow',     '肘关节',   6),
+('injury_part', 'hip',       '髋关节',   7),
+('injury_part', 'other',     '其他部位', 8),
+('rehab_stage', 'acute',         '急性期',     1),
+('rehab_stage', 'recovery',      '恢复期',     2),
+('rehab_stage', 'strengthening', '强化期',     3),
+('rehab_stage', 'return_sport',  '重返运动期', 4),
+('intensity', 'low',       '低强度',   1),
+('intensity', 'medium',    '中等强度', 2),
+('intensity', 'high',      '高强度',   3),
+('completion_status', 'completed', '已完成',   1),
+('completion_status', 'partial',   '部分完成', 2),
+('completion_status', 'stopped',   '中途停止', 3),
+('severity', 'mild',     '轻度', 1),
+('severity', 'moderate', '中度', 2),
+('severity', 'severe',   '重度', 3),
+('exercise_item', 'knee_flexion_extension', '膝关节屈伸练习', 1),
+('exercise_item', 'quadriceps_training',    '股四头肌训练',   2),
+('exercise_item', 'hamstring_stretch',      '腘绳肌拉伸',     3),
+('exercise_item', 'wall_squat',             '靠墙静蹲',       4),
+('exercise_item', 'balance_training',       '平衡训练',       5),
+('exercise_item', 'brisk_walking',          '快走',           6),
+('exercise_item', 'jogging',                '慢跑',           7),
+('exercise_item', 'swimming',               '游泳',           8),
+('exercise_item', 'cycling',                '骑行',           9),
+('exercise_item', 'other',                  '其他运动',       10),
+('symptom_type', 'pain',        '疼痛',     1),
+('symptom_type', 'swelling',    '肿胀',     2),
+('symptom_type', 'stiffness',   '僵硬',     3),
+('symptom_type', 'weakness',    '无力',     4),
+('symptom_type', 'numbness',    '麻木',     5),
+('symptom_type', 'instability', '关节不稳', 6),
+('symptom_type', 'clicking',    '弹响',     7),
+('symptom_type', 'other',       '其他症状', 8),
+('trigger_scene', 'during_exercise', '运动中',   1),
+('trigger_scene', 'after_exercise',  '运动后',   2),
+('trigger_scene', 'daily_activity',  '日常活动', 3),
+('trigger_scene', 'sleep',           '睡眠中',   4),
+('trigger_scene', 'other',           '其他场景', 5);
 
 INSERT INTO t_notice (title, content, enabled) VALUES
 ('系统使用说明', '本系统为运动康复辅助工具，AI生成内容仅供康复知识参考，不构成医疗诊断。如有严重不适请及时联系专业康复师或就医。', 1);
 
--- 演示用康复记录（便于登录后看到数据）
-INSERT INTO t_exercise_record (patient_id, exercise_type, exercise_date, duration, intensity, remark) VALUES
-(1, '慢跑', CURDATE() - INTERVAL 3 DAY, 30, '中等', '配速6分/公里'),
-(1, '股四头肌训练', CURDATE() - INTERVAL 1 DAY, 20, '低', '不负重直腿抬高');
+-- 演示用康复记录（便于登录后看到数据；编码与字典口径一致）
+INSERT INTO t_exercise_record
+(id, patient_id, exercise_code, exercise_type, exercise_date, duration, sets, reps, intensity,
+ rpe, pain_before, pain_after, completion_status, stop_reason, remark, deleted) VALUES
+(1, 1, 'jogging', '慢跑', CURDATE() - INTERVAL 3 DAY, 30, NULL, NULL, 'medium',
+ 5, 1, 2, 'completed', NULL, '配速6分/公里', 0),
+(2, 1, 'quadriceps_training', '股四头肌训练', CURDATE() - INTERVAL 1 DAY, 20, 3, 12, 'low',
+ 3, 0, 1, 'completed', NULL, '不负重直腿抬高', 0);
 
-INSERT INTO t_discomfort_record (patient_id, body_part, description, occur_time, severity, source) VALUES
-(1, '右膝外侧', '跑步后轻微酸胀，休息后缓解', NOW() - INTERVAL 2 DAY, '轻度', 'manual');
+INSERT INTO t_discomfort_record
+(id, patient_id, exercise_record_id, body_part, body_part_code, symptom_type, pain_score,
+ duration_minutes, trigger_scene, description, occur_time, severity, source, remark, deleted) VALUES
+(1, 1, 1, '右膝外侧', 'knee', 'pain', 3,
+ 15, 'after_exercise', '跑步后轻微酸胀，休息后缓解', NOW() - INTERVAL 2 DAY, 'mild', 'manual', NULL, 0);
 
 -- ============================================================
 -- 建表完成校验：应返回 20

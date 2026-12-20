@@ -16,7 +16,13 @@
         <el-table-column prop="patientName" label="患者" width="100" />
         <el-table-column prop="description" label="求助描述" min-width="200" show-overflow-tooltip />
         <el-table-column prop="statusText" label="状态" width="86" />
-        <el-table-column prop="authScope" label="授权范围" width="170" show-overflow-tooltip />
+        <el-table-column prop="authScope" label="授权范围" width="190" show-overflow-tooltip />
+        <el-table-column label="康复档案摘要" width="200" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.status === 'pending' || row.status === 'rejected'" class="muted-text">{{ row.status === 'pending' ? '受理后可见' : '—' }}</span>
+            <span v-else>{{ row.rehabSummary || '患者未完善档案' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="提交时间" width="150">
           <template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template>
         </el-table-column>
@@ -41,7 +47,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <div class="demo-tip">受理后才能开启在线沟通；拒绝原因选填；仅能查看本次申请授权范围内的资料；服务完成后会话转为只读。</div>
+      <div class="demo-tip">受理后才能开启在线沟通并查看患者当前康复档案摘要；拒绝原因选填；仅能查看本次申请授权范围内的资料（基本资料默认包含当前康复档案）；服务完成后会话转为只读。</div>
     </div>
 
     <!-- 拒绝弹窗 -->
@@ -194,4 +200,5 @@ onMounted(load)
 <style scoped>
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .dlg-tip { font-size: 12.5px; color: var(--text-2); line-height: 1.7; margin-bottom: 12px; }
+.muted-text { color: var(--text-3); }
 </style>

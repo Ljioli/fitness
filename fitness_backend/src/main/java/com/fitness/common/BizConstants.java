@@ -20,7 +20,7 @@ public final class BizConstants {
     );
 
     public static final Map<String, String> AUTH_TEXT = Map.of(
-            "basic", "基本资料",
+            "basic", "基本资料（含康复档案）",
             "exercise", "运动记录",
             "discomfort", "不适记录",
             "ai_summary", "AI阶段总结"

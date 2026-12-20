@@ -120,7 +120,7 @@ async function submit() {
         gender: form.gender || null,
         medicalHistory: form.medicalHistory.trim() || null
       })
-      ElMessage.success('注册成功，请登录')
+      ElMessage.success('注册成功，请登录并完善康复档案')
     } else {
       await registerTherapist({
         username: form.username.trim(),

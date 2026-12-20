@@ -27,8 +27,16 @@
 
     <!-- 分类 -->
     <div class="kb-tabs">
-      <button v-for="c in categories" :key="c" :class="{ active: category === c }" @click="category = c">
+      <button v-for="c in categories" :key="c" :class="{ active: category === c }" @click="selectCategory(c)">
         {{ c }}
+      </button>
+    </div>
+
+    <!-- 基于当前康复档案的筛选说明 -->
+    <div v-if="knowledgeHint" class="kb-hint">
+      <span>{{ knowledgeHint }}</span>
+      <button v-if="!profileCompleted" type="button" class="kb-hint-link" @click="$router.push('/patient/profile?tab=rehab')">
+        去完善康复档案 →
       </button>
     </div>
 
@@ -56,9 +64,9 @@
 </template>
 
 <script setup>
-import { ref, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { getKnowledgeList, getKnowledgeCategories } from '../../api/patient'
+import { getKnowledgeList, getKnowledgeCategories, getPatientProfile } from '../../api/patient'
 import { fmtDate } from '../../utils/format'
 
 const router = useRouter()
@@ -67,13 +75,49 @@ const keyword = ref('')
 const category = ref('全部')
 const categories = ref(['全部'])
 const docs = ref([])
+const profile = ref(null)
+const profileLoaded = ref(false)
+const autoCategory = ref('')
 let timer = null
 let seq = 0
+let ready = false
+
+// 现有知识元数据只有分类（knowledge_category），仅膝关节/踝关节能与受伤部位编码对应；
+// 不对知识表新增字段，康复阶段暂无法用于筛选，仅作提示说明。
+const PART_CATEGORY = {
+  knee: '膝关节康复',
+  ankle: '踝关节康复'
+}
+
+const profileCompleted = computed(() => !!profile.value?.profileCompleted)
+const knowledgeHint = computed(() => {
+  if (!profileLoaded.value) return ''
+  const p = profile.value
+  if (!p) return ''
+  if (!p.profileCompleted) {
+    if (p.rehabSummary) {
+      return `当前康复档案尚未完善（${p.rehabSummary}）；完善后可优先按受伤部位筛选相关知识。`
+    }
+    return '您尚未完善康复档案；完善受伤部位与康复阶段后，可优先展示相关的康复知识。'
+  }
+  const summary = p.rehabSummary || ''
+  if (autoCategory.value) {
+    return `已根据您的康复档案${summary ? '（' + summary + '）' : ''}默认筛选「${autoCategory.value}」，可点击「全部」或其他分类查看全部知识。`
+  }
+  const partName = p.injuryPartText || ''
+  return `您的康复档案${summary ? '为 ' + summary : '已完善'}；当前知识库暂无与「${partName || '该部位'}」直接对应的分类，已展示全部知识，可按关键词搜索。`
+})
 
 function coverIndex(text) {
   let n = 0
   for (const ch of String(text || '')) n += ch.charCodeAt(0)
   return n
+}
+
+function selectCategory(c) {
+  if (category.value === c) return
+  category.value = c
+  load()
 }
 
 async function load() {
@@ -94,7 +138,12 @@ async function load() {
 
 function resetFilter() {
   keyword.value = ''
-  category.value = '全部'
+  if (category.value !== '全部') {
+    category.value = '全部'
+    load()
+  } else {
+    load()
+  }
 }
 function openDetail(d) {
   router.push('/patient/knowledge/' + d.id)
@@ -102,15 +151,28 @@ function openDetail(d) {
 
 watch(keyword, () => {
   clearTimeout(timer)
-  timer = setTimeout(load, 300)
+  timer = setTimeout(() => {
+    if (ready) load()
+  }, 300)
 })
-watch(category, load)
 
 onMounted(async () => {
-  try {
-    const list = (await getKnowledgeCategories()) || []
-    categories.value = ['全部', ...list]
-  } catch (e) { /* 保持默认分类 */ }
+  const [catRes, profileRes] = await Promise.allSettled([
+    getKnowledgeCategories(),
+    getPatientProfile()
+  ])
+  const list = catRes.status === 'fulfilled' ? (catRes.value || []) : []
+  categories.value = ['全部', ...list]
+  if (profileRes.status === 'fulfilled') {
+    profile.value = profileRes.value || null
+  }
+  profileLoaded.value = true
+  const matched = PART_CATEGORY[profile.value?.injuryPart]
+  if (profile.value?.profileCompleted && matched && list.includes(matched)) {
+    autoCategory.value = matched
+    category.value = matched
+  }
+  ready = true
   load()
 })
 onUnmounted(() => clearTimeout(timer))
@@ -128,6 +190,9 @@ onUnmounted(() => clearTimeout(timer))
 .kb-filter { width: 38px; height: 38px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 6px; background: var(--g); color: #fff; cursor: pointer; }
 .kb-filter:hover { background: var(--g-dark); }
 .kb-tabs { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0; }
+.kb-hint { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: -6px 0 16px; padding: 10px 12px; background: #f4faf6; border: 1px solid #d9eee2; border-radius: 6px; font-size: 12.5px; line-height: 1.7; color: var(--text-2); }
+.kb-hint-link { flex-shrink: 0; min-height: 32px; padding: 0; border: 0; background: none; color: var(--g-dark); font-family: inherit; font-size: 12.5px; cursor: pointer; }
+.kb-hint-link:hover { color: var(--g); }
 .kb-tabs button { height: 32px; padding: 0 18px; border: 1px solid var(--line); border-radius: 16px; background: #fff; color: var(--text-2); font-size: 12.5px; cursor: pointer; transition: all .15s; }
 .kb-tabs button:hover { color: var(--g); border-color: var(--g); }
 .kb-tabs button.active { background: var(--g); border-color: var(--g); color: #fff; }

@@ -1,11 +1,14 @@
 package com.fitness.modules.patient.controller;
 
 import com.fitness.common.Result;
+import com.fitness.modules.patient.dto.CheckinRequest;
 import com.fitness.modules.patient.dto.CreateRequestRequest;
 import com.fitness.modules.patient.dto.DiscomfortRequest;
 import com.fitness.modules.patient.dto.ExerciseRequest;
 import com.fitness.modules.patient.dto.ProfileUpdateRequest;
+import com.fitness.modules.patient.dto.RehabProfileRequest;
 import com.fitness.modules.patient.service.PatientService;
+import com.fitness.modules.patient.service.RehabRecordService;
 import com.fitness.security.JwtUtil;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -23,6 +26,7 @@ import java.util.Map;
 public class PatientController {
 
     private final PatientService patientService;
+    private final RehabRecordService rehabRecordService;
     private final JwtUtil jwtUtil;
 
     @GetMapping("/home")
@@ -39,6 +43,12 @@ public class PatientController {
     @PutMapping("/profile")
     public Result<Map<String, Object>> updateProfile(@Valid @RequestBody ProfileUpdateRequest request) {
         return Result.ok(patientService.updateProfile(jwtUtil.getCurrentUserId(), request), "个人信息已保存");
+    }
+
+    /** 保存当前康复档案（受伤部位、损伤类型、康复阶段等） */
+    @PutMapping("/profile/rehab")
+    public Result<Map<String, Object>> updateRehabProfile(@Valid @RequestBody RehabProfileRequest request) {
+        return Result.ok(patientService.updateRehabProfile(jwtUtil.getCurrentUserId(), request), "康复档案已保存");
     }
 
     // ---------- 康复师 ----------
@@ -76,31 +86,67 @@ public class PatientController {
     }
 
     // ---------- 康复记录 ----------
-    @GetMapping("/records")
-    public Result<Map<String, Object>> records() {
-        return Result.ok(patientService.records(jwtUtil.getCurrentUserId()));
+    /** 康复记录表单选项：运动项目、强度、完成情况、身体部位、症状类型、严重程度、触发场景 */
+    @GetMapping("/records/options")
+    public Result<Map<String, Object>> recordOptions() {
+        return Result.ok(rehabRecordService.options());
     }
 
+    /**
+     * 康复记录台账：支持日期范围、类型、部位筛选与分页。
+     * 返回 records 为统一时间线；exercise/discomfort 为当前页分类子集（兼容首页读取）。
+     */
+    @GetMapping("/records")
+    public Result<Map<String, Object>> records(@RequestParam(required = false) String startDate,
+                                               @RequestParam(required = false) String endDate,
+                                               @RequestParam(required = false) String type,
+                                               @RequestParam(required = false) String bodyPart,
+                                               @RequestParam(required = false) Integer page,
+                                               @RequestParam(required = false) Integer size) {
+        return Result.ok(rehabRecordService.records(jwtUtil.getCurrentUserId(),
+                startDate, endDate, type, bodyPart, page, size));
+    }
+
+    /** 今日打卡：一次提交运动与可选不适（同一事务） */
+    @PostMapping("/records/checkin")
+    public Result<Map<String, Object>> checkin(@Valid @RequestBody CheckinRequest request) {
+        return Result.ok(rehabRecordService.createCheckin(jwtUtil.getCurrentUserId(), request), "打卡记录已保存");
+    }
+
+    /** 单独新增运动记录（保留旧入口，兼容旧调用） */
     @PostMapping("/records/exercise")
     public Result<Map<String, Object>> addExercise(@Valid @RequestBody ExerciseRequest request) {
-        return Result.ok(patientService.addExercise(jwtUtil.getCurrentUserId(), request), "运动记录已提交");
+        return Result.ok(rehabRecordService.addExercise(jwtUtil.getCurrentUserId(), request), "运动记录已提交");
     }
 
+    /** 单独新增不适记录（保留入口，可记录非运动场景的不适） */
     @PostMapping("/records/discomfort")
     public Result<Map<String, Object>> addDiscomfort(@Valid @RequestBody DiscomfortRequest request) {
-        return Result.ok(patientService.addDiscomfort(jwtUtil.getCurrentUserId(), request), "不适记录已提交");
+        return Result.ok(rehabRecordService.addDiscomfort(jwtUtil.getCurrentUserId(), request), "不适记录已提交");
+    }
+
+    @PutMapping("/records/exercise/{id}")
+    public Result<Map<String, Object>> updateExercise(@PathVariable Long id,
+                                                      @Valid @RequestBody ExerciseRequest request) {
+        return Result.ok(rehabRecordService.updateExercise(jwtUtil.getCurrentUserId(), id, request), "运动记录已更新");
+    }
+
+    @PutMapping("/records/discomfort/{id}")
+    public Result<Map<String, Object>> updateDiscomfort(@PathVariable Long id,
+                                                        @Valid @RequestBody DiscomfortRequest request) {
+        return Result.ok(rehabRecordService.updateDiscomfort(jwtUtil.getCurrentUserId(), id, request), "不适记录已更新");
     }
 
     @DeleteMapping("/records/exercise/{id}")
     public Result<Void> deleteExercise(@PathVariable Long id) {
-        patientService.deleteExercise(jwtUtil.getCurrentUserId(), id);
-        return Result.ok(null, "记录已删除");
+        rehabRecordService.deleteExercise(jwtUtil.getCurrentUserId(), id);
+        return Result.ok(null, "运动记录已删除");
     }
 
     @DeleteMapping("/records/discomfort/{id}")
     public Result<Void> deleteDiscomfort(@PathVariable Long id) {
-        patientService.deleteDiscomfort(jwtUtil.getCurrentUserId(), id);
-        return Result.ok(null, "记录已删除");
+        rehabRecordService.deleteDiscomfort(jwtUtil.getCurrentUserId(), id);
+        return Result.ok(null, "不适记录已删除");
     }
 
     // ---------- 阶段总结 ----------

@@ -1,6 +1,7 @@
 package com.fitness.modules.patient.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fitness.common.BizConstants;
 import com.fitness.common.BusinessException;
 import com.fitness.common.ResultCode;
@@ -27,9 +28,8 @@ import com.fitness.mapper.StageSummaryMapper;
 import com.fitness.mapper.TherapistMapper;
 import com.fitness.mapper.UserMapper;
 import com.fitness.modules.patient.dto.CreateRequestRequest;
-import com.fitness.modules.patient.dto.DiscomfortRequest;
-import com.fitness.modules.patient.dto.ExerciseRequest;
 import com.fitness.modules.patient.dto.ProfileUpdateRequest;
+import com.fitness.modules.patient.dto.RehabProfileRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,6 +62,8 @@ public class PatientService {
     private final StageSummaryMapper stageSummaryMapper;
     private final KnowledgeDocMapper knowledgeDocMapper;
     private final DictMapper dictMapper;
+    private final RehabProfileSupport rehabProfileSupport;
+    private final RehabRecordSupport rehabRecordSupport;
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter DATETIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -100,6 +102,8 @@ public class PatientService {
         m.put("height", patient.getHeight());
         m.put("weight", patient.getWeight());
         m.put("medicalHistory", patient.getMedicalHistory());
+        m.putAll(rehabProfileSupport.rehabFields(patient));
+        m.putAll(rehabProfileSupport.rehabOptions());
         return m;
     }
 
@@ -142,6 +146,59 @@ public class PatientService {
         return profile(userId);
     }
 
+    /**
+     * 保存当前康复档案。
+     * 校验：受伤部位/康复阶段必须为启用字典编码；损伤类型必填；
+     * 日期不能晚于今天；手术日期不能早于受伤日期。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateRehabProfile(Long userId, RehabProfileRequest req) {
+        Patient patient = requirePatient(userId);
+        String injuryPart = rehabProfileSupport.requireValidCode(
+                RehabProfileSupport.DICT_INJURY_PART, req.getInjuryPart(),
+                "请选择受伤部位", "受伤部位不在可选范围内，请重新选择");
+        String rehabStage = rehabProfileSupport.requireValidCode(
+                RehabProfileSupport.DICT_REHAB_STAGE, req.getRehabStage(),
+                "请选择康复阶段", "康复阶段不在可选范围内，请重新选择");
+
+        String injuryType = trimToNull(req.getInjuryType());
+        if (injuryType == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "请填写损伤类型");
+        }
+        if (injuryType.length() > 100) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "损伤类型不能超过100字");
+        }
+
+        LocalDate today = LocalDate.now();
+        LocalDate injuryDate = parseOptionalDate(req.getInjuryDate(),
+                "受伤日期格式应为yyyy-MM-dd", "受伤日期不能晚于今天", today);
+        LocalDate surgeryDate = parseOptionalDate(req.getSurgeryDate(),
+                "手术日期格式应为yyyy-MM-dd", "手术日期不能晚于今天", today);
+        if (injuryDate != null && surgeryDate != null && surgeryDate.isBefore(injuryDate)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "手术日期不能早于受伤日期");
+        }
+
+        String rehabGoal = limitOptional(req.getRehabGoal(), 500, "康复目标");
+        String contraindications = limitOptional(req.getContraindications(), 500, "禁忌事项");
+        String currentSymptoms = limitOptional(req.getCurrentSymptoms(), 500, "当前主要症状");
+        String allergyHistory = limitOptional(req.getAllergyHistory(), 255, "过敏史");
+
+        patientMapper.update(null, new LambdaUpdateWrapper<Patient>()
+                .eq(Patient::getId, patient.getId())
+                .set(Patient::getInjuryPart, injuryPart)
+                .set(Patient::getInjuryType, injuryType)
+                .set(Patient::getInjuryDate, injuryDate)
+                .set(Patient::getSurgeryDate, surgeryDate)
+                .set(Patient::getRehabStage, rehabStage)
+                .set(Patient::getRehabGoal, rehabGoal)
+                .set(Patient::getContraindications, contraindications)
+                .set(Patient::getCurrentSymptoms, currentSymptoms)
+                .set(Patient::getAllergyHistory, allergyHistory)
+                .set(Patient::getProfileCompleted, 1)
+                .set(Patient::getUpdatedAt, LocalDateTime.now()));
+        return profile(userId);
+    }
+
     // ================= 首页 =================
 
     public Map<String, Object> home(Long userId) {
@@ -171,6 +228,12 @@ public class PatientService {
         result.put("stats", stats);
         result.put("therapists", therapists.size() > 3 ? therapists.subList(0, 3) : therapists);
         result.put("knowledge", knowledge.size() > 3 ? knowledge.subList(0, 3) : knowledge);
+        Map<String, Object> rehab = new LinkedHashMap<>();
+        rehab.put("completed", rehabProfileSupport.isCoreComplete(patient));
+        rehab.put("percent", rehabProfileSupport.completeness(patient).get("percent"));
+        rehab.put("rehabStatusText", rehabProfileSupport.rehabStatusText(patient));
+        rehab.put("rehabSummary", rehabProfileSupport.rehabSummary(patient));
+        result.put("rehabProfile", rehab);
         return result;
     }
 
@@ -341,108 +404,9 @@ public class PatientService {
         m.put("completedAt", r.getCompletedAt());
         m.put("guidance", guidance == null ? null : guidance.getContent());
         m.put("guidanceUpdatedAt", guidance == null ? null : guidance.getUpdatedAt());
-        return m;
-    }
-
-    // ================= 康复记录 =================
-
-    public Map<String, Object> records(Long userId) {
-        Patient patient = requirePatient(userId);
-        List<ExerciseRecord> exercises = exerciseRecordMapper.selectList(new LambdaQueryWrapper<ExerciseRecord>()
-                .eq(ExerciseRecord::getPatientId, patient.getId())
-                .orderByDesc(ExerciseRecord::getExerciseDate)
-                .orderByDesc(ExerciseRecord::getId));
-        List<DiscomfortRecord> discomforts = discomfortRecordMapper.selectList(new LambdaQueryWrapper<DiscomfortRecord>()
-                .eq(DiscomfortRecord::getPatientId, patient.getId())
-                .orderByDesc(DiscomfortRecord::getOccurTime)
-                .orderByDesc(DiscomfortRecord::getId));
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("exercise", exercises.stream().map(this::exerciseMap).collect(Collectors.toList()));
-        m.put("discomfort", discomforts.stream().map(this::discomfortMap).collect(Collectors.toList()));
-        return m;
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> addExercise(Long userId, ExerciseRequest req) {
-        Patient patient = requirePatient(userId);
-        LocalDate date = parseDate(req.getExerciseDate(), "运动日期格式应为yyyy-MM-dd");
-        if (date.isAfter(LocalDate.now())) {
-            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "运动日期不能晚于今天");
-        }
-        ExerciseRecord record = new ExerciseRecord();
-        record.setPatientId(patient.getId());
-        record.setExerciseType(req.getExerciseType().trim());
-        record.setExerciseDate(date);
-        record.setDuration(req.getDuration());
-        record.setIntensity(req.getIntensity());
-        record.setRemark(req.getRemark());
-        exerciseRecordMapper.insert(record);
-        return exerciseMap(exerciseRecordMapper.selectById(record.getId()));
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> addDiscomfort(Long userId, DiscomfortRequest req) {
-        Patient patient = requirePatient(userId);
-        LocalDateTime time = parseDateTime(req.getOccurTime());
-        if (time.isAfter(LocalDateTime.now().plusMinutes(1))) {
-            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "发生时间不能晚于当前时间");
-        }
-        DiscomfortRecord record = new DiscomfortRecord();
-        record.setPatientId(patient.getId());
-        record.setBodyPart(req.getBodyPart().trim());
-        record.setDescription(req.getDescription());
-        record.setOccurTime(time);
-        record.setSeverity(req.getSeverity());
-        record.setSource("manual");
-        record.setRemark(req.getRemark());
-        discomfortRecordMapper.insert(record);
-        return discomfortMap(discomfortRecordMapper.selectById(record.getId()));
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public void deleteExercise(Long userId, Long id) {
-        Patient patient = requirePatient(userId);
-        ExerciseRecord record = exerciseRecordMapper.selectById(id);
-        if (record == null || !record.getPatientId().equals(patient.getId())) {
-            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "记录不存在");
-        }
-        exerciseRecordMapper.deleteById(id);
-    }
-
-    @Transactional(rollbackFor = Exception.class)
-    public void deleteDiscomfort(Long userId, Long id) {
-        Patient patient = requirePatient(userId);
-        DiscomfortRecord record = discomfortRecordMapper.selectById(id);
-        if (record == null || !record.getPatientId().equals(patient.getId())) {
-            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "记录不存在");
-        }
-        discomfortRecordMapper.deleteById(id);
-    }
-
-    private Map<String, Object> exerciseMap(ExerciseRecord r) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", r.getId());
-        m.put("type", "exercise");
-        m.put("exerciseType", r.getExerciseType());
-        m.put("exerciseDate", r.getExerciseDate());
-        m.put("duration", r.getDuration());
-        m.put("intensity", r.getIntensity());
-        m.put("remark", r.getRemark());
-        m.put("createdAt", r.getCreatedAt());
-        return m;
-    }
-
-    private Map<String, Object> discomfortMap(DiscomfortRecord r) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", r.getId());
-        m.put("type", "discomfort");
-        m.put("bodyPart", r.getBodyPart());
-        m.put("description", r.getDescription());
-        m.put("occurTime", r.getOccurTime());
-        m.put("severity", r.getSeverity());
-        m.put("source", r.getSource());
-        m.put("remark", r.getRemark());
-        m.put("createdAt", r.getCreatedAt());
+        Patient patient = patientMapper.selectById(r.getPatientId());
+        m.put("rehabSummary", rehabProfileSupport.rehabSummary(patient));
+        m.put("rehabCompleted", rehabProfileSupport.isCoreComplete(patient));
         return m;
     }
 
@@ -478,13 +442,26 @@ public class PatientService {
         List<DiscomfortRecord> discomforts = discomfortRecordMapper.selectList(new LambdaQueryWrapper<DiscomfortRecord>()
                 .eq(DiscomfortRecord::getPatientId, patient.getId())
                 .ge(DiscomfortRecord::getOccurTime, start.atStartOfDay())
-                .le(DiscomfortRecord::getOccurTime, end.atTime(23, 59, 59)));
+                .le(DiscomfortRecord::getOccurTime, end.atTime(23, 59, 59))
+                .orderByDesc(DiscomfortRecord::getOccurTime)
+                .orderByDesc(DiscomfortRecord::getId));
 
         int totalMinutes = exercises.stream().mapToInt(e -> e.getDuration() == null ? 0 : e.getDuration()).sum();
         int avgMinutes = exercises.isEmpty() ? 0 : Math.round((float) totalMinutes / exercises.size());
-        long mild = discomforts.stream().filter(d -> "轻度".equals(d.getSeverity()) || "mild".equals(d.getSeverity())).count();
-        long moderate = discomforts.stream().filter(d -> "中度".equals(d.getSeverity()) || "moderate".equals(d.getSeverity())).count();
-        long severe = discomforts.stream().filter(d -> "重度".equals(d.getSeverity()) || "severe".equals(d.getSeverity())).count();
+        // 严重程度统一按字典中文口径统计，兼容旧中文值与新英文编码（mild/moderate/severe）
+        long mild = 0;
+        long moderate = 0;
+        long severe = 0;
+        for (DiscomfortRecord d : discomforts) {
+            String severityText = rehabRecordSupport.textOf(RehabRecordSupport.DICT_SEVERITY, d.getSeverity());
+            if ("轻度".equals(severityText)) {
+                mild++;
+            } else if ("中度".equals(severityText)) {
+                moderate++;
+            } else if ("重度".equals(severityText)) {
+                severe++;
+            }
+        }
 
         StringBuilder sb = new StringBuilder();
         sb.append("【康复阶段总结】\n统计周期：").append(start).append(" 至 ").append(end).append("\n");
@@ -493,12 +470,13 @@ public class PatientService {
                 .append(" 次（轻度 ").append(mild).append(" 次、中度 ").append(moderate).append(" 次、重度 ").append(severe).append(" 次）。\n");
         if (!discomforts.isEmpty()) {
             DiscomfortRecord latest = discomforts.get(0);
-            sb.append("最近一次不适记录：").append(latest.getBodyPart());
+            sb.append("最近一次不适记录：").append(rehabRecordSupport.bodyPartDisplay(latest));
             if (latest.getDescription() != null && !latest.getDescription().isBlank()) {
                 sb.append(" — ").append(latest.getDescription());
             }
-            if (latest.getSeverity() != null) {
-                sb.append("（").append(latest.getSeverity()).append("）");
+            String severityText = rehabRecordSupport.textOf(RehabRecordSupport.DICT_SEVERITY, latest.getSeverity());
+            if (severityText != null) {
+                sb.append("（").append(severityText).append("）");
             }
             sb.append("\n");
         }
@@ -638,6 +616,34 @@ public class PatientService {
         } catch (DateTimeParseException | NullPointerException e) {
             throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), message);
         }
+    }
+
+    private LocalDate parseOptionalDate(String value, String formatMessage, String futureMessage, LocalDate today) {
+        String v = trimToNull(value);
+        if (v == null) {
+            return null;
+        }
+        LocalDate date = parseDate(v, formatMessage);
+        if (date.isAfter(today)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), futureMessage);
+        }
+        return date;
+    }
+
+    private String limitOptional(String value, int maxLength, String label) {
+        String v = trimToNull(value);
+        if (v != null && v.length() > maxLength) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), label + "不能超过" + maxLength + "字");
+        }
+        return v;
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String v = value.trim();
+        return v.isEmpty() ? null : v;
     }
 
     private LocalDateTime parseDateTime(String value) {

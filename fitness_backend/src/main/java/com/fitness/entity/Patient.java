@@ -34,6 +34,36 @@ public class Patient {
     /** 既往病史 */
     private String medicalHistory;
 
+    /** 受伤部位字典编码 */
+    private String injuryPart;
+
+    /** 损伤/诊断名称 */
+    private String injuryType;
+
+    /** 受伤日期 */
+    private LocalDate injuryDate;
+
+    /** 手术日期 */
+    private LocalDate surgeryDate;
+
+    /** 康复阶段字典编码 */
+    private String rehabStage;
+
+    /** 康复目标 */
+    private String rehabGoal;
+
+    /** 禁忌事项 */
+    private String contraindications;
+
+    /** 当前主要症状 */
+    private String currentSymptoms;
+
+    /** 过敏史 */
+    private String allergyHistory;
+
+    /** 档案是否完善：0否 1是 */
+    private Integer profileCompleted;
+
     /** 创建时间 */
     private LocalDateTime createdAt;
 

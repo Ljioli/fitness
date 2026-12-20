@@ -6,6 +6,7 @@ export const getPatientHome = () => request.get('/patient/home')
 // ---------- 个人资料 ----------
 export const getPatientProfile = () => request.get('/patient/profile')
 export const updatePatientProfile = data => request.put('/patient/profile', data)
+export const updatePatientRehabProfile = data => request.put('/patient/profile/rehab', data)
 
 // ---------- 康复师 ----------
 export const getTherapists = params => request.get('/patient/therapists', { params })
@@ -18,9 +19,13 @@ export const createHelpRequest = data => request.post('/patient/requests', data)
 export const withdrawHelpRequest = id => request.delete(`/patient/requests/${id}`)
 
 // ---------- 康复记录 ----------
-export const getPatientRecords = () => request.get('/patient/records')
+export const getPatientRecords = params => request.get('/patient/records', { params })
+export const getPatientRecordOptions = () => request.get('/patient/records/options')
+export const submitCheckin = data => request.post('/patient/records/checkin', data)
 export const addExerciseRecord = data => request.post('/patient/records/exercise', data)
 export const addDiscomfortRecord = data => request.post('/patient/records/discomfort', data)
+export const updateExerciseRecord = (id, data) => request.put(`/patient/records/exercise/${id}`, data)
+export const updateDiscomfortRecord = (id, data) => request.put(`/patient/records/discomfort/${id}`, data)
 export const deleteExerciseRecord = id => request.delete(`/patient/records/exercise/${id}`)
 export const deleteDiscomfortRecord = id => request.delete(`/patient/records/discomfort/${id}`)
 
