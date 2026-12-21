@@ -12,6 +12,13 @@ export const completeTherapistRequest = id => request.post(`/therapist/requests/
 export const getTherapistPatientData = id => request.get(`/therapist/requests/${id}/data`)
 export const saveTherapistGuidance = (id, content) => request.put(`/therapist/requests/${id}/guidance`, { content })
 
+// ---------- 风险提醒（模块4） ----------
+export const getTherapistRiskAlerts = status =>
+  request.get('/therapist/risk-alerts', { params: status ? { status } : {} })
+export const getTherapistRiskPatients = () => request.get('/therapist/risk-patients')
+export const getPatientRiskHistory = patientId =>
+  request.get(`/therapist/patients/${patientId}/risk-history`)
+
 // ---------- 患者服务 ----------
 export const getTherapistPatients = status =>
   request.get('/therapist/patients', { params: status ? { status } : {} })

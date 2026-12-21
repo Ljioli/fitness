@@ -32,6 +32,37 @@ public final class BizConstants {
             "severe", "重度"
     );
 
+    public static final Map<String, String> RISK_LEVEL_TEXT = Map.of(
+            "low", "低风险",
+            "medium", "中风险",
+            "high", "高风险"
+    );
+
+    public static final Map<String, String> RISK_STATUS_TEXT = Map.of(
+            "pending", "待处理",
+            "help_requested", "已求助",
+            "handled", "已处理",
+            "no_action", "无需处理",
+            "closed", "已关闭"
+    );
+
+    public static final Map<String, String> RISK_SOURCE_TEXT = Map.of(
+            "exercise", "运动记录",
+            "discomfort", "不适记录"
+    );
+
+    public static String riskLevelText(String level) {
+        return RISK_LEVEL_TEXT.getOrDefault(level, level == null ? "" : level);
+    }
+
+    public static String riskStatusText(String status) {
+        return RISK_STATUS_TEXT.getOrDefault(status, status == null ? "" : status);
+    }
+
+    public static String riskSourceText(String sourceType) {
+        return RISK_SOURCE_TEXT.getOrDefault(sourceType, sourceType == null ? "" : sourceType);
+    }
+
     public static String statusText(String status) {
         return STATUS_TEXT.getOrDefault(status, status == null ? "" : status);
     }

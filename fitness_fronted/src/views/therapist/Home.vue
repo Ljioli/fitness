@@ -14,6 +14,38 @@
       </div>
     </div>
 
+    <div v-if="riskList.length" class="page-card risk-panel">
+      <div class="card-title">风险待办（本人关联）</div>
+      <el-table v-loading="loading" :data="riskList" border stripe size="small" empty-text="暂无风险待办">
+        <el-table-column label="等级" width="86">
+          <template #default="{ row }">
+            <span class="risk-tag" :class="row.riskLevel">{{ row.riskLevelText || row.riskLevel }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="patientName" label="患者" width="110" />
+        <el-table-column label="风险原因" min-width="240" show-overflow-tooltip>
+          <template #default="{ row }">{{ row.riskMessage || row.message }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">{{ row.statusText }}</template>
+        </el-table-column>
+        <el-table-column label="提交时间" width="150">
+          <template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="100">
+          <template #default="{ row }">
+            <el-button
+              type="primary"
+              link
+              size="small"
+              @click="$router.push(row.helpRequestId ? { path: '/therapist/requests', query: { requestId: row.helpRequestId } } : '/therapist/requests')"
+            >进入处理</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="demo-tip">仅展示与本人求助申请关联的风险预警，高风险优先；患者尚未一键求助的记录只在患者端提醒，不进入康复师公共池。</div>
+    </div>
+
     <div class="ws-grid">
       <div class="page-card">
         <div class="card-title">待处理申请</div>
@@ -25,8 +57,13 @@
             <template #default="{ row }">{{ fmtDateTime(row.createdAt) }}</template>
           </el-table-column>
           <el-table-column label="操作" width="80">
-            <template #default>
-              <el-button type="primary" link size="small" @click="$router.push('/therapist/requests')">处理</el-button>
+            <template #default="{ row }">
+              <el-button
+                type="primary"
+                link
+                size="small"
+                @click="$router.push({ path: '/therapist/requests', query: { requestId: row.id } })"
+              >处理</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -52,14 +89,17 @@ import { fmtDateTime } from '../../utils/format'
 
 const store = useUserStore()
 const loading = ref(true)
-const stats = ref({ pending: 0, serving: 0, completed: 0, rejected: 0, patients: 0, total: 0 })
+const stats = ref({ pending: 0, serving: 0, completed: 0, rejected: 0, patients: 0, total: 0, riskOpen: 0, riskHigh: 0 })
 const pending = ref([])
+const riskList = ref([])
 
 const statsList = computed(() => [
   { label: '待处理申请', value: stats.value.pending },
   { label: '服务中', value: stats.value.serving },
   { label: '已完成服务', value: stats.value.completed },
-  { label: '服务中患者', value: stats.value.patients }
+  { label: '服务中患者', value: stats.value.patients },
+  { label: '风险待办', value: stats.value.riskOpen },
+  { label: '其中高风险', value: stats.value.riskHigh }
 ])
 const entries = [
   { title: '查看服务中患者', path: '/therapist/patients' },
@@ -74,6 +114,7 @@ async function load() {
     const data = await getTherapistHome()
     if (data?.stats) stats.value = { ...stats.value, ...data.stats }
     pending.value = data?.pendingList || []
+    riskList.value = data?.riskList || []
     if (data?.therapistName) store.setRealName(data.therapistName)
   } catch (e) {
     // 错误提示由拦截器统一处理
@@ -102,5 +143,10 @@ onMounted(load)
 .entry-list button:hover { background: var(--g-light); color: var(--g-dark); }
 .entry-list i { font-style: normal; color: var(--g); }
 .demo-tip { margin-top: 14px; font-size: 12px; color: var(--text-3); line-height: 1.7; }
+.risk-panel { margin-bottom: 16px; }
+.risk-tag { display: inline-block; padding: 1px 8px; font-size: 11px; font-weight: 600; border: 1px solid transparent; border-radius: 3px; white-space: nowrap; }
+.risk-tag.high { color: #a93226; background: #fbe4e0; border-color: #e9b3ac; }
+.risk-tag.medium { color: #a66a00; background: #fff1d6; border-color: #f0d39a; }
+.risk-tag.low { color: var(--text-2); background: #f2f4f6; border-color: var(--line); }
 @media (max-width: 900px) { .ws-grid { grid-template-columns: 1fr; } }
 </style>

@@ -13,6 +13,7 @@ import com.fitness.entity.ExerciseRecord;
 import com.fitness.entity.Guidance;
 import com.fitness.entity.HelpRequest;
 import com.fitness.entity.Patient;
+import com.fitness.entity.RiskAlert;
 import com.fitness.entity.Therapist;
 import com.fitness.entity.User;
 import com.fitness.mapper.AuthorizationMapper;
@@ -27,6 +28,7 @@ import com.fitness.mapper.TherapistMapper;
 import com.fitness.mapper.UserMapper;
 import com.fitness.modules.patient.service.RehabProfileSupport;
 import com.fitness.modules.patient.service.RehabRecordSupport;
+import com.fitness.modules.patient.service.RiskService;
 import com.fitness.modules.therapist.dto.TherapistProfileRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -34,7 +36,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -59,6 +63,7 @@ public class TherapistService {
     private final DictMapper dictMapper;
     private final RehabProfileSupport rehabProfileSupport;
     private final RehabRecordSupport rehabRecordSupport;
+    private final RiskService riskService;
 
     private static final Set<String> ALL_STATUS = Set.of("pending", "accepted", "serving", "completed", "rejected");
 
@@ -99,6 +104,11 @@ public class TherapistService {
                 .map(this::requestMap)
                 .collect(Collectors.toList());
 
+        // 模块4：未处理的风险预警（待处理 + 已求助），按高风险优先、再按提交时间倒序
+        List<Map<String, Object>> openRisk = riskService.therapistAlerts(userId, "open");
+        long riskHigh = openRisk.stream().filter(a -> "high".equals(a.get("riskLevel"))).count();
+        long riskHelpRequested = openRisk.stream().filter(a -> "help_requested".equals(a.get("status"))).count();
+
         Map<String, Object> stats = new LinkedHashMap<>();
         stats.put("pending", pending);
         stats.put("serving", serving);
@@ -106,12 +116,65 @@ public class TherapistService {
         stats.put("rejected", rejected);
         stats.put("patients", patients);
         stats.put("total", all.size());
+        stats.put("riskOpen", openRisk.size());
+        stats.put("riskHigh", riskHigh);
+        stats.put("riskHelpRequested", riskHelpRequested);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("stats", stats);
         result.put("pendingList", pendingList);
+        result.put("riskList", openRisk.size() > 5 ? openRisk.subList(0, 5) : openRisk);
         result.put("therapistName", nameOf(userId));
         return result;
+    }
+
+    // ================= 风险预警（模块4） =================
+
+    /** 风险预警待办列表：默认 open（待处理 + 已求助），高风险优先、再按提交时间倒序 */
+    public List<Map<String, Object>> riskAlerts(Long userId, String status) {
+        return riskService.therapistAlerts(userId, status);
+    }
+
+    /** 有中高风险预警的患者汇总（仅本人求助申请关联的预警） */
+    public List<Map<String, Object>> riskPatients(Long userId) {
+        return riskService.therapistRiskPatients(userId);
+    }
+
+    /**
+     * 患者风险历史：仅当康复师与该患者存在已受理/服务中/已完成的服务关系，
+     * 且该申请授权了运动或不适记录时才可查看；待处理、已拒绝的申请一律不可查看。
+     */
+    public Map<String, Object> patientRiskHistory(Long userId, Long patientId) {
+        Therapist therapist = requireTherapist(userId);
+        Patient patient = patientId == null ? null : patientMapper.selectById(patientId);
+        if (patient == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "患者档案不存在");
+        }
+        List<HelpRequest> relations = helpRequestMapper.selectList(new LambdaQueryWrapper<HelpRequest>()
+                .eq(HelpRequest::getTherapistId, therapist.getId())
+                .eq(HelpRequest::getPatientId, patientId));
+        Set<String> sourceTypes = new LinkedHashSet<>();
+        boolean served = false;
+        for (HelpRequest relation : relations) {
+            if (!RiskService.SERVED_REQUEST_STATUS.contains(relation.getStatus())) {
+                continue;
+            }
+            served = true;
+            List<String> types = authTypesOf(relation.getId());
+            if (types.contains("exercise")) {
+                sourceTypes.add(RiskService.SOURCE_EXERCISE);
+            }
+            if (types.contains("discomfort")) {
+                sourceTypes.add(RiskService.SOURCE_DISCOMFORT);
+            }
+        }
+        if (!served) {
+            throw new BusinessException(ResultCode.FORBIDDEN.getCode(), "该患者的求助尚未受理或已被拒绝，无法查看风险历史");
+        }
+        if (sourceTypes.isEmpty()) {
+            throw new BusinessException(ResultCode.FORBIDDEN.getCode(), "该患者未授权查看运动或不适记录，无法查看风险历史");
+        }
+        return riskService.patientRiskHistory(patientId, sourceTypes);
     }
 
     // ================= 求助申请 =================
@@ -128,7 +191,16 @@ public class TherapistService {
         if (status != null && !status.isBlank() && !"all".equals(status)) {
             qw.eq(HelpRequest::getStatus, status);
         }
-        return helpRequestMapper.selectList(qw).stream().map(this::requestMap).collect(Collectors.toList());
+        List<HelpRequest> rows = helpRequestMapper.selectList(qw);
+        Map<Long, RiskAlert> riskIndex = riskService.alertsByHelpRequests(
+                rows.stream().map(HelpRequest::getId).collect(Collectors.toList()));
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (HelpRequest r : rows) {
+            result.add(requestMap(r, riskIndex.get(r.getId())));
+        }
+        // 高风险申请优先，其次中风险；同等级保持原来的提交时间倒序（稳定排序）
+        result.sort(Comparator.comparingInt(m -> RiskService.levelRank((String) m.get("riskLevel"))));
+        return result;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -172,6 +244,8 @@ public class TherapistService {
         request.setRejectReason(text.isEmpty() ? null : text);
         request.setUpdatedAt(LocalDateTime.now());
         helpRequestMapper.updateById(request);
+        // 关联风险预警从“已求助”回到“待处理”，患者可重新发起求助
+        riskService.revertHelpRequest(requestId);
         return requestMap(helpRequestMapper.selectById(requestId));
     }
 
@@ -195,6 +269,8 @@ public class TherapistService {
             session.setClosedAt(now);
             chatSessionMapper.updateById(session);
         }
+        // 关联风险预警自动标记为已处理（患者一键求助的闭环）
+        riskService.completeHelpRequest(requestId, userId);
         return requestMap(helpRequestMapper.selectById(requestId));
     }
 
@@ -316,6 +392,18 @@ public class TherapistService {
                         return m;
                     }).collect(Collectors.toList());
             data.put("discomforts", discomforts);
+        }
+
+        // 模块4：风险提示历史随已授权的记录类别展示（仅展示已授权的来源类型）
+        List<String> riskSourceTypes = new ArrayList<>();
+        if (types.contains("exercise")) {
+            riskSourceTypes.add(RiskService.SOURCE_EXERCISE);
+        }
+        if (types.contains("discomfort")) {
+            riskSourceTypes.add(RiskService.SOURCE_DISCOMFORT);
+        }
+        if (!riskSourceTypes.isEmpty()) {
+            data.put("riskHistory", riskService.patientRiskHistory(patient.getId(), riskSourceTypes).get("alerts"));
         }
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -442,6 +530,11 @@ public class TherapistService {
     }
 
     private Map<String, Object> requestMap(HelpRequest r) {
+        return requestMap(r, null);
+    }
+
+    /** alert 为该申请关联的风险预警（普通求助为 null），用于申请列表的风险标识 */
+    private Map<String, Object> requestMap(HelpRequest r, RiskAlert alert) {
         Patient patient = patientMapper.selectById(r.getPatientId());
         User pUser = patient == null ? null : userMapper.selectById(patient.getUserId());
         Therapist therapist = therapistMapper.selectById(r.getTherapistId());
@@ -461,6 +554,11 @@ public class TherapistService {
         m.put("rejectReason", r.getRejectReason());
         m.put("authTypes", types);
         m.put("authScope", BizConstants.joinAuthScope(types));
+        m.put("riskLevel", alert == null ? null : alert.getRiskLevel());
+        m.put("riskLevelText", alert == null ? null : BizConstants.riskLevelText(alert.getRiskLevel()));
+        m.put("riskAlertId", alert == null ? null : alert.getId());
+        m.put("riskMessage", alert == null ? null : alert.getMessage());
+        m.put("riskAlertStatus", alert == null ? null : alert.getStatus());
         m.put("createdAt", r.getCreatedAt());
         m.put("acceptedAt", r.getAcceptedAt());
         m.put("completedAt", r.getCompletedAt());

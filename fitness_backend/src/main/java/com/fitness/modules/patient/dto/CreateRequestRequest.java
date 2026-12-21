@@ -18,4 +18,10 @@ public class CreateRequestRequest {
 
     /** basic / exercise / discomfort */
     private List<String> authTypes;
+
+    /** 模块4：一键求助关联的风险预警ID（普通求助不传） */
+    private Long alertId;
+
+    /** 模块4：一键求助时患者是否已确认授权范围（alertId 非空时必填 true） */
+    private Boolean riskAuthConfirmed;
 }

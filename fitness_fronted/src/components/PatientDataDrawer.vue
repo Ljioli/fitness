@@ -112,6 +112,19 @@
           <div v-else class="pd-empty pd-not-auth">患者未授权查看不适记录</div>
         </div>
 
+        <div class="pd-section">
+          <div class="pd-title">风险历史</div>
+          <p class="pd-week">仅展示本次申请授权范围内（运动 / 不适记录）产生的风险预警，不含未授权的记录。</p>
+          <template v-if="detail.data?.riskHistory">
+            <el-button size="small" @click="riskVisible = true">
+              查看风险历史（{{ detail.data.riskHistory.length }} 条）
+            </el-button>
+          </template>
+          <div v-else class="pd-empty pd-not-auth">
+            本次申请未授权查看运动或不适记录，无法查看风险历史（仅可查看本次申请授权范围内的数据）
+          </div>
+        </div>
+
         <div v-if="detail.request?.description" class="pd-section">
           <div class="pd-title">求助描述</div>
           <p class="pd-desc">{{ detail.request.description }}</p>
@@ -119,6 +132,14 @@
       </template>
       <div v-else-if="!loading" class="pd-empty">暂无数据</div>
     </div>
+
+    <PatientRiskHistoryDialog
+      v-model="riskVisible"
+      :patient-id="detail?.request?.patientId"
+      :patient-name="detail?.request?.patientName"
+      :alerts="detail?.data?.riskHistory || []"
+      scope-text="本次申请授权范围"
+    />
   </el-drawer>
 </template>
 
@@ -126,6 +147,7 @@
 import { ref, watch } from 'vue'
 import { getTherapistPatientData } from '../api/therapist'
 import { fmtDateTime } from '../utils/format'
+import PatientRiskHistoryDialog from './PatientRiskHistoryDialog.vue'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -135,6 +157,7 @@ defineEmits(['update:modelValue'])
 
 const loading = ref(false)
 const detail = ref(null)
+const riskVisible = ref(false)
 
 function exerciseLine(row) {
   const parts = []

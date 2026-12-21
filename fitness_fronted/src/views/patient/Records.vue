@@ -70,6 +70,11 @@
                   {{ r.bodyPartText || r.bodyPart || '不适记录' }}{{ r.symptomTypeText ? ' · ' + r.symptomTypeText : '' }}
                 </strong>
                 <span class="type-pill" :class="r.recordType">{{ r.recordType === 'exercise' ? '运动' : '不适' }}</span>
+                <span
+                  v-if="r.riskLevel && r.alertStatus && r.alertStatus !== 'closed'"
+                  class="risk-pill"
+                  :class="r.riskLevel"
+                >{{ r.riskLevelText || (r.riskLevel === 'high' ? '高风险' : r.riskLevel === 'medium' ? '中风险' : r.riskLevel === 'low' ? '低风险' : '风险') }}</span>
               </div>
 
               <!-- 运动记录内容 -->
@@ -168,6 +173,46 @@
         </div>
 
         <div v-loading="optionsLoading" class="form-body">
+          <!-- 提交/编辑后的风险反馈（模块4） -->
+          <div v-if="riskFeedback" ref="riskCardRef" class="risk-card" :class="riskFeedback.riskLevel" role="alert">
+            <div class="risk-head">
+              <span class="risk-badge" :class="riskFeedback.riskLevel">{{ riskFeedback.riskLevelText || riskLevelLabel(riskFeedback.riskLevel) }}</span>
+              <strong>{{ riskTitle(riskFeedback.riskLevel) }}</strong>
+              <button type="button" class="risk-close" aria-label="收起风险提示" @click="riskFeedback = null">×</button>
+            </div>
+            <template v-if="riskFeedback.riskLevel === 'low'">
+              <p class="risk-sug">{{ riskFeedback.suggestion }}</p>
+            </template>
+            <template v-else>
+              <p class="risk-msg">{{ riskFeedback.riskMessage }}</p>
+              <p class="risk-sug"><em>下一步建议：</em>{{ riskFeedback.suggestion }}</p>
+              <ul v-if="riskFeedback.riskLevel === 'high'" class="risk-steps">
+                <li>请立即暂停训练，不要继续进行当前动作或加重不适的活动</li>
+                <li>尽快联系您的康复师说明本次情况，可通过下方“一键求助”提交</li>
+                <li>如症状持续不缓解或进一步加重，请及时就医</li>
+              </ul>
+              <div class="risk-actions">
+                <el-button
+                  v-if="riskFeedback.alertStatus === 'pending' && riskFeedback.alertId"
+                  type="danger"
+                  size="small"
+                  @click="openHelp(riskFeedback.alertId)"
+                >一键求助</el-button>
+                <span v-else-if="riskFeedback.alertStatus === 'help_requested'" class="risk-status-note">
+                  已发起求助（{{ riskFeedback.alertStatusText || '已求助' }}），请在“我的求助”查看进度
+                </span>
+                <span v-else-if="riskFeedback.alertStatus === 'handled'" class="risk-status-note">
+                  该风险提醒已由康复师处理
+                </span>
+                <span v-else-if="riskFeedback.alertStatus === 'closed'" class="risk-status-note">
+                  来源记录已删除，该风险提醒已关闭
+                </span>
+                <router-link class="risk-link" to="/patient/requests">我的求助 →</router-link>
+              </div>
+            </template>
+            <p class="risk-disclaimer">以上为基于记录规则的提示，不构成医学诊断或处方。</p>
+          </div>
+
           <div v-if="optionsError" class="form-error-banner">
             <span>{{ optionsError }}</span>
             <button type="button" class="banner-retry" @click="loadOptions">重试</button>
@@ -251,6 +296,9 @@
       </aside>
     </div>
 
+    <!-- 一键求助弹窗（模块4） -->
+    <RiskHelpDialog v-model="helpVisible" :alert-id="helpAlertId" @submitted="onHelpSubmitted" />
+
     <!-- 编辑记录弹窗 -->
     <el-dialog
       v-model="editVisible"
@@ -302,6 +350,62 @@ import {
 import { fmtDate, fmtDateTime, todayStr, nowDateTimeStr } from '../../utils/format'
 import ExerciseFields from '../../components/rehab/ExerciseFields.vue'
 import DiscomfortFields from '../../components/rehab/DiscomfortFields.vue'
+import RiskHelpDialog from '../../components/RiskHelpDialog.vue'
+
+// ---------- 风险反馈（模块4） ----------
+const riskFeedback = ref(null)
+const riskCardRef = ref(null)
+const helpVisible = ref(false)
+const helpAlertId = ref(null)
+
+function riskLevelLabel(level) {
+  return ({ low: '低风险', medium: '中风险', high: '高风险' })[level] || '风险提示'
+}
+
+function riskTitle(level) {
+  if (level === 'high') return '高风险提醒 · 请优先处理'
+  if (level === 'medium') return '中风险提醒 · 请关注变化'
+  return '低风险 · 记录已保存'
+}
+
+function applyRiskFeedback(data) {
+  if (!data || !data.riskLevel) {
+    riskFeedback.value = null
+    return
+  }
+  riskFeedback.value = {
+    riskLevel: data.riskLevel,
+    riskLevelText: data.riskLevelText || riskLevelLabel(data.riskLevel),
+    riskMessage: data.riskMessage || '',
+    suggestion: data.suggestion || '',
+    alertId: data.alertId ?? null,
+    ruleCode: data.ruleCode || '',
+    alertStatus: data.alertStatus || '',
+    alertStatusText: data.alertStatusText || ''
+  }
+  nextTick(() => {
+    if (riskCardRef.value?.scrollIntoView) {
+      riskCardRef.value.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  })
+}
+
+function openHelp(alertId) {
+  if (!alertId) return
+  helpAlertId.value = alertId
+  helpVisible.value = true
+}
+
+async function onHelpSubmitted() {
+  if (riskFeedback.value && riskFeedback.value.alertId) {
+    riskFeedback.value = {
+      ...riskFeedback.value,
+      alertStatus: 'help_requested',
+      alertStatusText: '已求助'
+    }
+  }
+  await loadRecords()
+}
 
 // ---------- 选项 ----------
 const optionsLoading = ref(true)
@@ -746,12 +850,13 @@ async function submitCheckinForm() {
 
   submitting.value = true
   try {
-    await submitCheckin({
+    const data = await submitCheckin({
       exerciseDone: checkin.exerciseDone,
       hasDiscomfort: checkin.hasDiscomfort,
       exercise: checkin.exerciseDone ? exercisePayload(checkin.exercise) : null,
       discomfort: checkin.hasDiscomfort ? discomfortPayload(checkin.discomfort) : null
     })
+    applyRiskFeedback(data)
     ElMessage.success('今日打卡已保存')
     resetCheckin()
     await loadRecords()
@@ -781,7 +886,8 @@ async function submitStandalone() {
   }
   submitting.value = true
   try {
-    await addDiscomfortRecord(discomfortPayload(checkin.discomfort))
+    const data = await addDiscomfortRecord(discomfortPayload(checkin.discomfort))
+    applyRiskFeedback(data)
     ElMessage.success('不适记录已保存')
     resetStandalone()
     await loadRecords()
@@ -990,11 +1096,13 @@ async function submitEdit() {
   }
   editSubmitting.value = true
   try {
+    let data
     if (editType.value === 'exercise') {
-      await updateExerciseRecord(editId.value, exercisePayload(editModel.value))
+      data = await updateExerciseRecord(editId.value, exercisePayload(editModel.value))
     } else {
-      await updateDiscomfortRecord(editId.value, discomfortPayload(editModel.value))
+      data = await updateDiscomfortRecord(editId.value, discomfortPayload(editModel.value))
     }
+    applyRiskFeedback(data)
     ElMessage.success('记录已更新')
     clearEditState()
     await loadRecords()

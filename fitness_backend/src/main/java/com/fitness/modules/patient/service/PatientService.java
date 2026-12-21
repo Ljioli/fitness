@@ -30,6 +30,7 @@ import com.fitness.mapper.UserMapper;
 import com.fitness.modules.patient.dto.CreateRequestRequest;
 import com.fitness.modules.patient.dto.ProfileUpdateRequest;
 import com.fitness.modules.patient.dto.RehabProfileRequest;
+import com.fitness.entity.RiskAlert;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -64,6 +65,7 @@ public class PatientService {
     private final DictMapper dictMapper;
     private final RehabProfileSupport rehabProfileSupport;
     private final RehabRecordSupport rehabRecordSupport;
+    private final RiskService riskService;
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter DATETIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -221,11 +223,18 @@ public class PatientService {
         stats.put("serving", servingCount);
         stats.put("summaries", summaryCount);
 
+        // 模块4：未处理的中高风险提醒（待处理 + 已求助，尚未被康复师处理；高风险优先再按提交时间倒序）
+        List<Map<String, Object>> riskAlerts = riskService.patientActiveAlerts(userId);
+        long highRiskCount = riskAlerts.stream().filter(a -> "high".equals(a.get("riskLevel"))).count();
+        stats.put("riskAlerts", riskAlerts.size());
+        stats.put("highRiskAlerts", highRiskCount);
+
         List<Map<String, Object>> therapists = therapists(null, null);
         List<Map<String, Object>> knowledge = knowledgeList(null, null);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("stats", stats);
+        result.put("riskAlerts", riskAlerts);
         result.put("therapists", therapists.size() > 3 ? therapists.subList(0, 3) : therapists);
         result.put("knowledge", knowledge.size() > 3 ? knowledge.subList(0, 3) : knowledge);
         Map<String, Object> rehab = new LinkedHashMap<>();
@@ -346,6 +355,14 @@ public class PatientService {
         if (active != null && active > 0) {
             throw new BusinessException(ResultCode.CONFLICT.getCode(), "您与该康复师已有进行中的求助申请，请勿重复提交");
         }
+        // 模块4：一键求助（带 alertId）必须由患者显式确认授权范围，且对应预警处于待处理状态
+        RiskAlert riskAlert = null;
+        if (req.getAlertId() != null) {
+            if (!Boolean.TRUE.equals(req.getRiskAuthConfirmed())) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "请确认授权范围后再发起一键求助");
+            }
+            riskAlert = riskService.requireHelpableAlert(patient.getId(), req.getAlertId());
+        }
 
         HelpRequest request = new HelpRequest();
         request.setPatientId(patient.getId());
@@ -358,6 +375,9 @@ public class PatientService {
             auth.setRequestId(request.getId());
             auth.setAuthType(type);
             authorizationMapper.insert(auth);
+        }
+        if (riskAlert != null) {
+            riskService.markHelpRequested(riskAlert, request.getId(), LocalDateTime.now());
         }
         return requestMap(request);
     }
@@ -372,6 +392,8 @@ public class PatientService {
         if (!"pending".equals(request.getStatus())) {
             throw new BusinessException(ResultCode.CONFLICT.getCode(), "仅待处理的申请可以撤回");
         }
+        // 关联的风险预警从“已求助”回到“待处理”
+        riskService.revertHelpRequest(requestId);
         authorizationMapper.delete(new LambdaQueryWrapper<Authorization>().eq(Authorization::getRequestId, requestId));
         helpRequestMapper.deleteById(requestId);
     }

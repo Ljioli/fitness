@@ -35,6 +35,61 @@
         </div>
       </section>
 
+      <!-- 风险提醒：未处理的中高风险置顶，高风险优先；不遮挡下方正常记录入口 -->
+      <section v-if="riskAlerts.length" class="risk-board" aria-label="风险提醒">
+        <div class="risk-board-head">
+          <div>
+            <span class="home-eyebrow">风险提醒</span>
+            <h2>{{ highAlerts.length ? '有高风险记录，请先按下一步处理' : '有中风险记录需要关注' }}</h2>
+          </div>
+          <span class="risk-board-count">高风险 {{ highAlerts.length }} · 中风险 {{ mediumAlerts.length }}</span>
+        </div>
+
+        <article v-for="a in highAlerts" :key="'high-' + a.id" class="risk-item high">
+          <div class="risk-item-head">
+            <span class="risk-level high">高风险</span>
+            <span class="risk-item-time">{{ fmtDateTime(a.createdAt) }}</span>
+          </div>
+          <p class="risk-item-msg">{{ a.riskMessage || a.message }}</p>
+          <p class="risk-item-sug"><em>下一步建议：</em>{{ a.suggestion }}</p>
+          <p v-if="a.sourceSummary" class="risk-item-src"><em>关联记录：</em>{{ a.sourceSummary }}</p>
+          <div class="risk-item-actions">
+            <button v-if="a.status === 'pending'" type="button" class="home-btn home-btn--primary home-btn--sm"
+              @click="openHelp(a)">一键求助</button>
+            <button v-else-if="isChatting(a)" type="button" class="home-btn home-btn--sm"
+              @click="goChat(a.helpRequestId)">进入在线沟通</button>
+            <button v-else type="button" class="home-btn home-btn--sm"
+              @click="go('/patient/requests')">查看求助进度</button>
+            <span v-if="a.status === 'help_requested'" class="risk-status-note">已求助，等待康复师处理</span>
+          </div>
+        </article>
+
+        <div v-if="mediumAlerts.length" class="risk-medium">
+          <div class="risk-medium-title">中风险记录：可继续记录并观察，若加重请及时求助</div>
+          <article v-for="a in mediumAlerts" :key="'medium-' + a.id" class="risk-item medium">
+            <div class="risk-item-head">
+              <span class="risk-level medium">中风险</span>
+              <span class="risk-item-time">{{ fmtDateTime(a.createdAt) }}</span>
+              <span v-if="a.sourceSummary" class="risk-item-src-inline">{{ a.sourceSummary }}</span>
+            </div>
+            <p class="risk-item-msg">{{ a.riskMessage || a.message }}</p>
+            <div class="risk-item-actions">
+              <button v-if="a.status === 'pending'" type="button" class="home-btn home-btn--sm"
+                @click="openHelp(a)">一键求助</button>
+              <button v-else-if="isChatting(a)" type="button" class="home-btn home-btn--sm"
+                @click="goChat(a.helpRequestId)">进入在线沟通</button>
+              <button v-else type="button" class="home-btn home-btn--sm"
+                @click="go('/patient/requests')">查看求助进度</button>
+              <span v-if="a.status === 'help_requested'" class="risk-status-note">已求助</span>
+            </div>
+          </article>
+        </div>
+
+        <p class="risk-boundary">
+          高风险建议先暂停训练并联系康复师；若症状持续或加重，请及时就医。以上为基于记录规则的提示，不构成医学诊断或处方。
+        </p>
+      </section>
+
       <!-- 优先任务 -->
       <section class="task-grid" aria-label="今日优先事项">
         <!-- 今日记录 -->
@@ -199,6 +254,8 @@
         </div>
       </section>
     </div>
+
+    <RiskHelpDialog v-model="helpVisible" :alert-id="helpAlertId" @submitted="onHelpSubmitted" />
   </div>
 </template>
 
@@ -215,6 +272,7 @@ import {
   getPatientChatSessions
 } from '../../api/patient'
 import { fmtDate, fmtDateTime, todayStr } from '../../utils/format'
+import RiskHelpDialog from '../../components/RiskHelpDialog.vue'
 
 const router = useRouter()
 const store = useUserStore()
@@ -228,6 +286,13 @@ const homeLoaded = ref(false)
 const homeError = ref(false)
 const therapists = ref([])
 const knowledge = ref([])
+
+const riskAlerts = ref([])
+const helpVisible = ref(false)
+const helpAlertId = ref(null)
+
+const highAlerts = computed(() => riskAlerts.value.filter(a => a.riskLevel === 'high'))
+const mediumAlerts = computed(() => riskAlerts.value.filter(a => a.riskLevel === 'medium'))
 
 const profile = ref(null)
 const profileLoaded = ref(false)
@@ -343,10 +408,25 @@ async function loadHomeData() {
     const data = await getPatientHome()
     therapists.value = data?.therapists || []
     knowledge.value = data?.knowledge || []
+    riskAlerts.value = data?.riskAlerts || []
     homeLoaded.value = true
   } catch (e) {
     homeError.value = true
   }
+}
+
+function openHelp(alert) {
+  helpAlertId.value = alert.id
+  helpVisible.value = true
+}
+
+/** 求助已受理（服务中）时可直接进入在线沟通，否则去“我的求助”看进度 */
+function isChatting(alert) {
+  return alert.helpRequestId && (alert.helpRequestStatus === 'serving' || alert.helpRequestStatus === 'accepted')
+}
+
+async function onHelpSubmitted() {
+  await Promise.all([loadHomeData(), loadRequests()])
 }
 
 async function loadProfile() {
@@ -607,6 +687,151 @@ onMounted(() => {
   align-items: center;
   gap: 14px;
   flex-wrap: wrap;
+}
+
+.risk-board {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  background: #fff;
+  border: 1px solid #f0cdc8;
+  border-left: 4px solid #c0392b;
+  border-radius: 6px;
+}
+
+.risk-board-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.risk-board-head h2 {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.risk-board-count {
+  font-size: 12px;
+  color: #a93226;
+}
+
+.risk-item {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+}
+
+.risk-item.high {
+  background: #fdf3f1;
+  border-color: #f0cdc8;
+}
+
+.risk-item.medium {
+  background: #fffaf0;
+  border-color: #f0d9b5;
+}
+
+.risk-item-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.risk-level {
+  padding: 1px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+.risk-level.high {
+  color: #a93226;
+  background: #fbe4e0;
+  border-color: #e9b3ac;
+}
+
+.risk-level.medium {
+  color: #a66a00;
+  background: #fff1d6;
+  border-color: #f0d39a;
+}
+
+.risk-item-time {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.risk-item-src-inline {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 11.5px;
+  color: var(--text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.risk-item-msg {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.risk-item-sug,
+.risk-item-src {
+  margin-top: 4px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-2);
+  word-break: break-word;
+}
+
+.risk-item-sug em,
+.risk-item-src em {
+  font-style: normal;
+  color: var(--text-3);
+}
+
+.risk-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.risk-status-note {
+  font-size: 12px;
+  color: #a93226;
+}
+
+.risk-medium {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.risk-medium-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #a66a00;
+}
+
+.risk-boundary {
+  padding-top: 10px;
+  border-top: 1px dashed #f0cdc8;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--text-3);
 }
 
 .task-grid {

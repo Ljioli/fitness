@@ -1,7 +1,7 @@
 -- ============================================================
 -- 基于RAG的运动康复辅助系统 —— 数据库初始化脚本
 -- MySQL 8.0 / utf8mb4
--- 对应《数据库设计说明书》20 张表
+-- 对应《数据库设计说明书》21 张表（模块4新增 t_risk_alert 风险预警表）
 -- 密码统一为 123456，BCrypt(10轮) 哈希：
 -- $2a$10$JJM6RqP8YKsRJP8qbWn0LOv2B2YGJy7UUDw9DncA9E5AF/2GfsKna
 -- ============================================================
@@ -356,6 +356,32 @@ CREATE TABLE t_notice (
   PRIMARY KEY (id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='系统公告表';
 
+-- ---------- 4.21 风险预警表（模块4） ----------
+DROP TABLE IF EXISTS t_risk_alert;
+CREATE TABLE t_risk_alert (
+  id              BIGINT        NOT NULL AUTO_INCREMENT COMMENT '预警ID',
+  patient_id      BIGINT        NOT NULL COMMENT '患者ID',
+  source_type     VARCHAR(20)   NOT NULL COMMENT '来源记录类型：exercise/discomfort',
+  source_id       BIGINT        NOT NULL COMMENT '来源记录ID',
+  risk_level      VARCHAR(20)   NOT NULL COMMENT '风险等级：low/medium/high',
+  rule_code       VARCHAR(50)   NOT NULL COMMENT '主规则编码（模块4确定性规则）',
+  message         VARCHAR(1000) NOT NULL COMMENT '规则原因说明（不构成医学诊断结论）',
+  suggestion      VARCHAR(500)  NOT NULL COMMENT '下一步建议',
+  status          VARCHAR(20)   NOT NULL DEFAULT 'pending' COMMENT '状态：pending/help_requested/handled/no_action/closed',
+  handled_by      BIGINT        DEFAULT NULL COMMENT '处理人用户ID（康复师）',
+  handled_at      DATETIME      DEFAULT NULL COMMENT '处理时间',
+  help_request_id BIGINT        DEFAULT NULL COMMENT '一键求助关联的求助申请ID',
+  handle_note     VARCHAR(500)  DEFAULT NULL COMMENT '康复师处理备注',
+  source_summary  VARCHAR(1000) DEFAULT NULL COMMENT '来源记录摘要（风险历史与求助草稿带入）',
+  created_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '预警生成/提交时间',
+  updated_at      DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_risk_source (source_type, source_id),
+  KEY idx_risk_patient_status (patient_id, status, risk_level),
+  KEY idx_risk_status_level_time (status, risk_level, created_at),
+  KEY idx_risk_help_request (help_request_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='风险预警表（模块4：同一来源记录唯一）';
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- ============================================================
@@ -450,7 +476,7 @@ INSERT INTO t_discomfort_record
  15, 'after_exercise', '跑步后轻微酸胀，休息后缓解', NOW() - INTERVAL 2 DAY, 'mild', 'manual', NULL, 0);
 
 -- ============================================================
--- 建表完成校验：应返回 20
+-- 建表完成校验：应返回 21
 -- SELECT COUNT(*) AS table_count FROM information_schema.tables
 --   WHERE table_schema='fitness' AND table_name LIKE 't\_%';
 -- ============================================================

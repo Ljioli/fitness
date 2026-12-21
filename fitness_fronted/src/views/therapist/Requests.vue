@@ -11,11 +11,27 @@
         </el-select>
         <el-button @click="load">刷新</el-button>
       </div>
-      <el-table v-loading="loading" :data="list" border stripe style="width:100%" empty-text="暂无求助申请">
+      <el-table
+        v-loading="loading"
+        :data="list"
+        :row-class-name="rowClassName"
+        border
+        stripe
+        style="width:100%"
+        empty-text="暂无求助申请"
+      >
         <el-table-column prop="id" label="申请ID" width="76" />
         <el-table-column prop="patientName" label="患者" width="100" />
         <el-table-column prop="description" label="求助描述" min-width="200" show-overflow-tooltip />
         <el-table-column prop="statusText" label="状态" width="86" />
+        <el-table-column label="风险" width="96">
+          <template #default="{ row }">
+            <el-tooltip v-if="row.riskLevel" :content="row.riskMessage || '该申请关联风险提示'" placement="top">
+              <span class="risk-tag" :class="row.riskLevel">{{ row.riskLevelText || row.riskLevel }}</span>
+            </el-tooltip>
+            <span v-else class="muted-text">—</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="authScope" label="授权范围" width="190" show-overflow-tooltip />
         <el-table-column label="康复档案摘要" width="200" show-overflow-tooltip>
           <template #default="{ row }">
@@ -47,7 +63,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <div class="demo-tip">受理后才能开启在线沟通并查看患者当前康复档案摘要；拒绝原因选填；仅能查看本次申请授权范围内的资料（基本资料默认包含当前康复档案）；服务完成后会话转为只读。</div>
+      <div class="demo-tip">受理后才能开启在线沟通并查看患者当前康复档案摘要；拒绝原因选填；仅能查看本次申请授权范围内的资料（基本资料默认包含当前康复档案）；服务完成后会话转为只读。列表按高风险优先、再按提交时间倒序展示，「风险」列悬浮可看具体风险原因。</div>
     </div>
 
     <!-- 拒绝弹窗 -->
@@ -76,7 +92,8 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getTherapistRequests, acceptTherapistRequest, rejectTherapistRequest,
@@ -89,6 +106,24 @@ const loading = ref(true)
 const status = ref('')
 const list = ref([])
 const busy = ref(null)
+const route = useRoute()
+
+const focusRequestId = computed(() => {
+  const raw = Array.isArray(route.query.requestId) ? route.query.requestId[0] : route.query.requestId
+  const id = Number(raw)
+  return Number.isFinite(id) && id > 0 ? id : null
+})
+
+function rowClassName({ row }) {
+  return focusRequestId.value && row.id === focusRequestId.value ? 'focus-row' : ''
+}
+
+function scrollToFocusRow() {
+  if (!focusRequestId.value) return
+  nextTick(() => {
+    document.querySelector('.focus-row')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  })
+}
 
 const currentRow = ref(null)
 const dataVisible = ref(false)
@@ -107,12 +142,17 @@ async function load() {
   loading.value = true
   try {
     list.value = (await getTherapistRequests(status.value || undefined)) || []
+    scrollToFocusRow()
   } catch (e) {
     // 错误提示由拦截器统一处理
   } finally {
     loading.value = false
   }
 }
+
+watch(() => route.query.requestId, () => {
+  if (route.path === '/therapist/requests') scrollToFocusRow()
+})
 
 async function accept(row) {
   busy.value = row.id
@@ -201,4 +241,10 @@ onMounted(load)
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .dlg-tip { font-size: 12.5px; color: var(--text-2); line-height: 1.7; margin-bottom: 12px; }
 .muted-text { color: var(--text-3); }
+.risk-tag { display: inline-block; padding: 1px 8px; font-size: 11px; font-weight: 600; border: 1px solid transparent; border-radius: 3px; white-space: nowrap; cursor: help; }
+.risk-tag.high { color: #a93226; background: #fbe4e0; border-color: #e9b3ac; }
+.risk-tag.medium { color: #a66a00; background: #fff1d6; border-color: #f0d39a; }
+.risk-tag.low { color: var(--text-2); background: #f2f4f6; border-color: var(--line); cursor: default; }
+:deep(.el-table .focus-row) { background: #fff8ec !important; }
+:deep(.el-table .focus-row td.el-table__cell) { background: #fff8ec !important; }
 </style>

@@ -2,11 +2,13 @@ package com.fitness.modules.patient.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.fitness.common.BizConstants;
 import com.fitness.common.BusinessException;
 import com.fitness.common.ResultCode;
 import com.fitness.entity.DiscomfortRecord;
 import com.fitness.entity.ExerciseRecord;
 import com.fitness.entity.Patient;
+import com.fitness.entity.RiskAlert;
 import com.fitness.mapper.DiscomfortRecordMapper;
 import com.fitness.mapper.ExerciseRecordMapper;
 import com.fitness.modules.patient.dto.CheckinRequest;
@@ -44,6 +46,7 @@ public class RehabRecordService {
     private final ExerciseRecordMapper exerciseRecordMapper;
     private final DiscomfortRecordMapper discomfortRecordMapper;
     private final RehabRecordSupport support;
+    private final RiskService riskService;
 
     // ================= 选项 =================
 
@@ -177,6 +180,7 @@ public class RehabRecordService {
         long total = entries.size();
         int pages = total == 0 ? 0 : (int) ((total + pageSize - 1) / pageSize);
         List<Map<String, Object>> records = new ArrayList<>();
+        Map<String, RiskAlert> riskIndex = riskService.alertIndex(patient.getId());
         long startIdx = (long) (pageNo - 1) * pageSize;
         if (startIdx < total) {
             int toIdx = (int) Math.min(total, startIdx + pageSize);
@@ -185,11 +189,15 @@ public class RehabRecordService {
                 if ("exercise".equals(entry.recordType)) {
                     List<DiscomfortRecord> linked = discomfortsByExercise.getOrDefault(
                             entry.exercise.getId(), Collections.emptyList());
-                    records.add(exerciseMap(entry.exercise, linked));
+                    Map<String, Object> item = exerciseMap(entry.exercise, linked);
+                    attachRisk(item, RiskService.SOURCE_EXERCISE, entry.exercise.getId(), riskIndex);
+                    records.add(item);
                 } else {
                     ExerciseRecord linked = entry.discomfort.getExerciseRecordId() == null
                             ? null : exerciseById.get(entry.discomfort.getExerciseRecordId());
-                    records.add(discomfortMap(entry.discomfort, linked, true));
+                    Map<String, Object> item = discomfortMap(entry.discomfort, linked, true);
+                    attachRisk(item, RiskService.SOURCE_DISCOMFORT, entry.discomfort.getId(), riskIndex);
+                    records.add(item);
                 }
             }
         }
@@ -258,6 +266,10 @@ public class RehabRecordService {
         DiscomfortRecord freshDiscomfort = savedDiscomfort == null ? null
                 : discomfortRecordMapper.selectById(savedDiscomfort.getId());
 
+        RiskAlert alert = freshDiscomfort != null
+                ? riskService.evaluateDiscomfort(freshDiscomfort)
+                : riskService.evaluateExercise(freshExercise);
+
         Map<String, Object> result = new LinkedHashMap<>();
         if (freshExercise != null) {
             List<DiscomfortRecord> linked = discomfortRecordMapper.selectList(new LambdaQueryWrapper<DiscomfortRecord>()
@@ -270,6 +282,7 @@ public class RehabRecordService {
             result.put("exercise", null);
         }
         result.put("discomfort", freshDiscomfort == null ? null : discomfortMap(freshDiscomfort, freshExercise, true));
+        putRiskResult(result, alert);
         return result;
     }
 
@@ -282,7 +295,9 @@ public class RehabRecordService {
         fillExercise(record, patient.getId(), req, true);
         exerciseRecordMapper.insert(record);
         ExerciseRecord fresh = exerciseRecordMapper.selectById(record.getId());
-        return exerciseMap(fresh, Collections.emptyList());
+        Map<String, Object> result = exerciseMap(fresh, Collections.emptyList());
+        putRiskResult(result, riskService.evaluateExercise(fresh));
+        return result;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -292,7 +307,9 @@ public class RehabRecordService {
         fillDiscomfort(record, patient.getId(), req, null, true);
         discomfortRecordMapper.insert(record);
         DiscomfortRecord fresh = discomfortRecordMapper.selectById(record.getId());
-        return discomfortMap(fresh, null, true);
+        Map<String, Object> result = discomfortMap(fresh, null, true);
+        putRiskResult(result, riskService.evaluateDiscomfort(fresh));
+        return result;
     }
 
     // ================= 编辑 =================
@@ -312,7 +329,9 @@ public class RehabRecordService {
                 .eq(DiscomfortRecord::getExerciseRecordId, id)
                 .orderByAsc(DiscomfortRecord::getOccurTime)
                 .orderByAsc(DiscomfortRecord::getId));
-        return exerciseMap(fresh, linked);
+        Map<String, Object> result = exerciseMap(fresh, linked);
+        putRiskResult(result, riskService.evaluateExerciseRecord(fresh));
+        return result;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -327,7 +346,9 @@ public class RehabRecordService {
         DiscomfortRecord fresh = discomfortRecordMapper.selectById(id);
         ExerciseRecord linked = fresh.getExerciseRecordId() == null ? null
                 : exerciseRecordMapper.selectById(fresh.getExerciseRecordId());
-        return discomfortMap(fresh, linked, true);
+        Map<String, Object> result = discomfortMap(fresh, linked, true);
+        putRiskResult(result, riskService.evaluateDiscomfort(fresh));
+        return result;
     }
 
     // ================= 软删除 =================
@@ -339,6 +360,8 @@ public class RehabRecordService {
         if (existing == null) {
             throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "运动记录不存在或已删除");
         }
+        // 先关闭运动及其关联不适的预警（关联不适随后会被一并软删除），再执行软删除
+        riskService.closeByExerciseDeletion(patient.getId(), id);
         LocalDateTime now = LocalDateTime.now();
         exerciseRecordMapper.update(null, new LambdaUpdateWrapper<ExerciseRecord>()
                 .eq(ExerciseRecord::getId, id)
@@ -365,6 +388,8 @@ public class RehabRecordService {
                 .eq(DiscomfortRecord::getPatientId, patient.getId())
                 .set(DiscomfortRecord::getDeleted, 1)
                 .set(DiscomfortRecord::getUpdatedAt, LocalDateTime.now()));
+        // 关闭该不适记录的预警；如其关联的运动记录仍存在，则重新评估运动本身
+        riskService.closeByDiscomfortDeletion(existing);
     }
 
     // ================= 表单校验与字段填充 =================
@@ -732,6 +757,42 @@ public class RehabRecordService {
         m.put("exerciseType", support.exerciseDisplay(e));
         m.put("exerciseDate", e.getExerciseDate());
         return m;
+    }
+
+    private void attachRisk(Map<String, Object> record, String sourceType, Long sourceId,
+                            Map<String, RiskAlert> index) {
+        if (record == null || index == null || sourceId == null) {
+            return;
+        }
+        RiskAlert alert = index.get(sourceType + ":" + sourceId);
+        if (alert == null || RiskService.STATUS_CLOSED.equals(alert.getStatus())) {
+            return;
+        }
+        record.put("riskLevel", alert.getRiskLevel());
+        record.put("riskLevelText", BizConstants.riskLevelText(alert.getRiskLevel()));
+        record.put("riskMessage", alert.getMessage());
+        record.put("suggestion", alert.getSuggestion());
+        record.put("ruleCode", alert.getRuleCode());
+        record.put("alertId", alert.getId());
+        record.put("alertStatus", alert.getStatus());
+        record.put("alertStatusText", BizConstants.riskStatusText(alert.getStatus()));
+    }
+
+    /** 记录提交/编辑接口统一返回：riskLevel、riskMessage、suggestion、alertId 及状态辅助字段 */
+    private void putRiskResult(Map<String, Object> result, RiskAlert alert) {
+        if (result == null || alert == null) {
+            return;
+        }
+        result.put("riskLevel", alert.getRiskLevel());
+        result.put("riskLevelText", BizConstants.riskLevelText(alert.getRiskLevel()));
+        result.put("riskMessage", alert.getMessage());
+        result.put("suggestion", alert.getSuggestion());
+        result.put("alertId", alert.getId());
+        result.put("ruleCode", alert.getRuleCode());
+        result.put("alertStatus", alert.getStatus());
+        result.put("alertStatusText", BizConstants.riskStatusText(alert.getStatus()));
+        result.put("riskSourceType", alert.getSourceType());
+        result.put("riskSourceId", alert.getSourceId());
     }
 
     private LocalDate discomfortDate(DiscomfortRecord d) {

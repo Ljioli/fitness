@@ -9,6 +9,7 @@ import com.fitness.modules.patient.dto.ProfileUpdateRequest;
 import com.fitness.modules.patient.dto.RehabProfileRequest;
 import com.fitness.modules.patient.service.PatientService;
 import com.fitness.modules.patient.service.RehabRecordService;
+import com.fitness.modules.patient.service.RiskService;
 import com.fitness.security.JwtUtil;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -27,6 +28,7 @@ public class PatientController {
 
     private final PatientService patientService;
     private final RehabRecordService rehabRecordService;
+    private final RiskService riskService;
     private final JwtUtil jwtUtil;
 
     @GetMapping("/home")
@@ -83,6 +85,19 @@ public class PatientController {
     public Result<Void> withdrawRequest(@PathVariable Long id) {
         patientService.withdrawRequest(jwtUtil.getCurrentUserId(), id);
         return Result.ok(null, "申请已撤回");
+    }
+
+    // ---------- 风险提示（模块4） ----------
+    /** 当前未处理的中高风险预警（待处理 + 已求助；高风险优先，再按提交时间倒序） */
+    @GetMapping("/risk-alerts")
+    public Result<List<Map<String, Object>>> riskAlerts() {
+        return Result.ok(riskService.patientActiveAlerts(jwtUtil.getCurrentUserId()));
+    }
+
+    /** 一键求助草稿：自动带入风险原因、建议、关联记录与最近记录，返回可选康复师 */
+    @GetMapping("/risk-alerts/{id}/help-draft")
+    public Result<Map<String, Object>> riskHelpDraft(@PathVariable Long id) {
+        return Result.ok(riskService.patientHelpDraft(jwtUtil.getCurrentUserId(), id));
     }
 
     // ---------- 康复记录 ----------

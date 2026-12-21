@@ -63,6 +63,25 @@ public class TherapistController {
         return Result.ok(therapistService.saveGuidance(jwtUtil.getCurrentUserId(), id, request.getContent()), "指导建议已保存");
     }
 
+    // ---------- 风险预警（模块4） ----------
+    /** 本人关联的风险预警待办：默认 open（已求助待跟进），高风险优先、再按提交时间倒序 */
+    @GetMapping("/risk-alerts")
+    public Result<List<Map<String, Object>>> riskAlerts(@RequestParam(required = false) String status) {
+        return Result.ok(therapistService.riskAlerts(jwtUtil.getCurrentUserId(), status));
+    }
+
+    /** 有中高风险预警的患者汇总（仅本人求助申请关联的预警） */
+    @GetMapping("/risk-patients")
+    public Result<List<Map<String, Object>>> riskPatients() {
+        return Result.ok(therapistService.riskPatients(jwtUtil.getCurrentUserId()));
+    }
+
+    /** 患者风险历史详情（低/中/高全部预警记录） */
+    @GetMapping("/patients/{patientId}/risk-history")
+    public Result<Map<String, Object>> patientRiskHistory(@PathVariable Long patientId) {
+        return Result.ok(therapistService.patientRiskHistory(jwtUtil.getCurrentUserId(), patientId));
+    }
+
     @GetMapping("/patients")
     public Result<List<Map<String, Object>>> patients(@RequestParam(required = false) String status) {
         return Result.ok(therapistService.patients(jwtUtil.getCurrentUserId(), status));

@@ -13,6 +13,10 @@ export const getTherapists = params => request.get('/patient/therapists', { para
 export const getTherapistSpecialties = () => request.get('/patient/therapists/specialties')
 export const getTherapistDetail = id => request.get(`/patient/therapists/${id}`)
 
+// ---------- 风险提示（模块4） ----------
+export const getPatientRiskAlerts = () => request.get('/patient/risk-alerts')
+export const getRiskHelpDraft = id => request.get(`/patient/risk-alerts/${id}/help-draft`)
+
 // ---------- 求助申请 ----------
 export const getPatientRequests = () => request.get('/patient/requests')
 export const createHelpRequest = data => request.post('/patient/requests', data)
