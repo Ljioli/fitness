@@ -26,6 +26,7 @@ import com.fitness.mapper.HelpRequestMapper;
 import com.fitness.mapper.PatientMapper;
 import com.fitness.mapper.TherapistMapper;
 import com.fitness.mapper.UserMapper;
+import com.fitness.modules.patient.service.PatientService;
 import com.fitness.modules.patient.service.RehabProfileSupport;
 import com.fitness.modules.patient.service.RehabRecordSupport;
 import com.fitness.modules.patient.service.RiskService;
@@ -64,6 +65,7 @@ public class TherapistService {
     private final RehabProfileSupport rehabProfileSupport;
     private final RehabRecordSupport rehabRecordSupport;
     private final RiskService riskService;
+    private final PatientService patientService;
 
     private static final Set<String> ALL_STATUS = Set.of("pending", "accepted", "serving", "completed", "rejected");
 
@@ -404,6 +406,19 @@ public class TherapistService {
         }
         if (!riskSourceTypes.isEmpty()) {
             data.put("riskHistory", riskService.patientRiskHistory(patient.getId(), riskSourceTypes).get("alerts"));
+        }
+
+        // 模块5：阶段总结仅在患者本次申请显式授权 ai_summary 后返回；未授权不泄露任何总结内容
+        boolean aiSummaryAuthorized = types.contains("ai_summary");
+        data.put("aiSummaryAuthorized", aiSummaryAuthorized);
+        if (aiSummaryAuthorized) {
+            List<Map<String, Object>> stageSummaries = patientService.summariesForPatient(patient.getId());
+            data.put("stageSummaries", stageSummaries);
+            data.put("aiSummaryNotice", stageSummaries.isEmpty()
+                    ? "患者暂未生成阶段总结" : "已按患者授权展示阶段总结（共 " + stageSummaries.size() + " 条）");
+        } else {
+            data.put("stageSummaries", null);
+            data.put("aiSummaryNotice", "患者未授权查看阶段总结，无法展示");
         }
 
         Map<String, Object> result = new LinkedHashMap<>();

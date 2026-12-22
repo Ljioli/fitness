@@ -31,7 +31,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
+// [冗余清理 2026-12-22] 未使用的 import，已注释：import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -580,6 +580,32 @@ public class RiskService {
         result.put("total", alerts.size());
         result.put("alerts", alerts);
         return result;
+    }
+
+    /** 指定时间范围内创建的预警（阶段总结按统计周期汇总风险事件，排除软删除来源由状态 closed 体现） */
+    public List<RiskAlert> alertsCreatedBetween(Long patientId, LocalDateTime start, LocalDateTime end) {
+        if (patientId == null || start == null || end == null) {
+            return new ArrayList<>();
+        }
+        List<RiskAlert> list = riskAlertMapper.selectList(new LambdaQueryWrapper<RiskAlert>()
+                .eq(RiskAlert::getPatientId, patientId)
+                .ge(RiskAlert::getCreatedAt, start)
+                .le(RiskAlert::getCreatedAt, end));
+        return list == null ? new ArrayList<>() : list;
+    }
+
+    /**
+     * 查询患者全部风险预警（不限预警生成时间）。
+     * 阶段总结按来源记录（运动日期 / 不适发生时间）筛选本周期预警时使用，避免补记旧记录、
+     * 编辑旧记录升风险或预警跨天生成导致记录数与风险事件数口径不一致。
+     */
+    public List<RiskAlert> alertsByPatient(Long patientId) {
+        if (patientId == null) {
+            return new ArrayList<>();
+        }
+        List<RiskAlert> list = riskAlertMapper.selectList(new LambdaQueryWrapper<RiskAlert>()
+                .eq(RiskAlert::getPatientId, patientId));
+        return list == null ? new ArrayList<>() : list;
     }
 
     /** 批量查询求助申请关联的风险预警（用于康复师申请列表的风险标识，避免逐行查询） */

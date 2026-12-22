@@ -15,9 +15,11 @@ import com.fitness.mapper.HelpRequestMapper;
 import com.fitness.mapper.PatientMapper;
 import com.fitness.mapper.TherapistMapper;
 import com.fitness.mapper.UserMapper;
+import com.fitness.modules.patient.service.PatientService;
 import com.fitness.modules.patient.service.RehabProfileSupport;
 import com.fitness.modules.patient.service.RehabRecordSupport;
 import com.fitness.modules.patient.service.RiskService;
+import com.fitness.entity.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -34,7 +36,10 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -63,6 +68,7 @@ class TherapistRiskAuthorizationTest {
     @Mock private RehabProfileSupport rehabProfileSupport;
     @Mock private RehabRecordSupport rehabRecordSupport;
     @Mock private RiskService riskService;
+    @Mock private PatientService patientService;
 
     @InjectMocks private TherapistService therapistService;
 
@@ -151,5 +157,64 @@ class TherapistRiskAuthorizationTest {
         when(riskService.patientRiskHistory(eq(5L), any())).thenReturn(history);
 
         assertEquals(history, therapistService.patientRiskHistory(3L, 5L));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void patientDataWithoutAiSummaryAuthorizationDoesNotLeakSummaries() {
+        HelpRequest request = request("serving");
+        when(helpRequestMapper.selectById(31L)).thenReturn(request);
+        when(authorizationMapper.selectList(any())).thenReturn(List.of(auth("basic"), auth("exercise")));
+        User pUser = new User();
+        pUser.setRealName("患者甲");
+        when(userMapper.selectById(4L)).thenReturn(pUser);
+        when(riskService.patientRiskHistory(eq(5L), any())).thenReturn(new LinkedHashMap<>());
+
+        Map<String, Object> result = therapistService.patientData(3L, 31L);
+
+        Map<String, Object> data = (Map<String, Object>) result.get("data");
+        assertEquals(Boolean.FALSE, data.get("aiSummaryAuthorized"));
+        assertNull(data.get("stageSummaries"));
+        assertTrue(String.valueOf(data.get("aiSummaryNotice")).contains("未授权"));
+        verify(patientService, never()).summariesForPatient(any());
+        // 阶段总结授权文案随授权范围返回
+        assertEquals("基本资料（含康复档案）、运动记录", result.get("request") instanceof Map
+                ? ((Map<String, Object>) result.get("request")).get("authScope") : null);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void patientDataWithAiSummaryAuthorizationReturnsStageSummaries() {
+        HelpRequest request = request("serving");
+        when(helpRequestMapper.selectById(31L)).thenReturn(request);
+        when(authorizationMapper.selectList(any())).thenReturn(List.of(auth("basic"), auth("ai_summary")));
+        User pUser = new User();
+        pUser.setRealName("患者甲");
+        when(userMapper.selectById(4L)).thenReturn(pUser);
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("id", 100L);
+        summary.put("content", "总结正文");
+        when(patientService.summariesForPatient(5L)).thenReturn(List.of(summary));
+
+        Map<String, Object> result = therapistService.patientData(3L, 31L);
+
+        Map<String, Object> data = (Map<String, Object>) result.get("data");
+        assertEquals(Boolean.TRUE, data.get("aiSummaryAuthorized"));
+        List<Map<String, Object>> summaries = (List<Map<String, Object>>) data.get("stageSummaries");
+        assertEquals(1, summaries.size());
+        assertEquals(100L, summaries.get(0).get("id"));
+        assertTrue(String.valueOf(data.get("aiSummaryNotice")).contains("共 1 条"));
+        verify(patientService).summariesForPatient(5L);
+        assertEquals("基本资料（含康复档案）、阶段总结",
+                ((Map<String, Object>) result.get("request")).get("authScope"));
+    }
+
+    @Test
+    void pendingRequestCannotViewPatientData() {
+        when(helpRequestMapper.selectById(31L)).thenReturn(request("pending"));
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> therapistService.patientData(3L, 31L));
+        assertEquals(403, e.getCode());
+        verify(patientService, never()).summariesForPatient(any());
     }
 }

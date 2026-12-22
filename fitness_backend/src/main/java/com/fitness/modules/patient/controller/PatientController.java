@@ -5,6 +5,7 @@ import com.fitness.modules.patient.dto.CheckinRequest;
 import com.fitness.modules.patient.dto.CreateRequestRequest;
 import com.fitness.modules.patient.dto.DiscomfortRequest;
 import com.fitness.modules.patient.dto.ExerciseRequest;
+import com.fitness.modules.patient.dto.GenerateSummaryRequest;
 import com.fitness.modules.patient.dto.ProfileUpdateRequest;
 import com.fitness.modules.patient.dto.RehabProfileRequest;
 import com.fitness.modules.patient.service.PatientService;
@@ -166,13 +167,22 @@ public class PatientController {
 
     // ---------- 阶段总结 ----------
     @GetMapping("/summaries")
-    public Result<List<Map<String, Object>>> summaries() {
-        return Result.ok(patientService.summaries(jwtUtil.getCurrentUserId()));
+    public Result<List<Map<String, Object>>> summaries(@RequestParam(required = false) Integer periodDays) {
+        return Result.ok(patientService.summaries(jwtUtil.getCurrentUserId(), periodDays));
+    }
+
+    @GetMapping("/summaries/{id}")
+    public Result<Map<String, Object>> summaryDetail(@PathVariable Long id) {
+        return Result.ok(patientService.summaryDetail(jwtUtil.getCurrentUserId(), id));
     }
 
     @PostMapping("/summaries/generate")
-    public Result<Map<String, Object>> generateSummary() {
-        return Result.ok(patientService.generateSummary(jwtUtil.getCurrentUserId()), "已根据近14天记录生成阶段总结");
+    public Result<Map<String, Object>> generateSummary(@RequestParam(required = false) Integer periodDays,
+                                                       @RequestBody(required = false) GenerateSummaryRequest body) {
+        Integer days = body != null && body.getPeriodDays() != null ? body.getPeriodDays() : periodDays;
+        Map<String, Object> result = patientService.generateSummary(jwtUtil.getCurrentUserId(), days);
+        Object message = result.get("message");
+        return Result.ok(result, message == null ? "阶段总结处理完成" : String.valueOf(message));
     }
 
     // ---------- 康复师指导建议 ----------

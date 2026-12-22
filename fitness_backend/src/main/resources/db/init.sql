@@ -262,17 +262,27 @@ CREATE TABLE t_symptom (
 -- ---------- 4.14 阶段总结表 ----------
 DROP TABLE IF EXISTS t_stage_summary;
 CREATE TABLE t_stage_summary (
-  id           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '总结ID',
-  patient_id   BIGINT       NOT NULL COMMENT '患者ID',
-  period_start DATE         DEFAULT NULL COMMENT '统计周期开始',
-  period_end   DATE         DEFAULT NULL COMMENT '统计周期结束',
-  content      VARCHAR(4000) NOT NULL COMMENT '总结内容',
-  data_basis   VARCHAR(1000) DEFAULT NULL COMMENT '数据依据说明',
-  created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '生成时间(不覆盖)',
+  id             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '总结ID',
+  patient_id     BIGINT       NOT NULL COMMENT '患者ID',
+  period_start   DATE         DEFAULT NULL COMMENT '统计周期开始',
+  period_end     DATE         DEFAULT NULL COMMENT '统计周期结束',
+  period_days    INT          DEFAULT NULL COMMENT '统计周期天数（7/14/30）',
+  content        VARCHAR(4000) NOT NULL COMMENT '总结内容',
+  data_basis     VARCHAR(1000) DEFAULT NULL COMMENT '数据依据说明',
+  risk_level     VARCHAR(20)  DEFAULT NULL COMMENT '本周期最高风险等级：none/low/medium/high',
+  metrics_json   MEDIUMTEXT   DEFAULT NULL COMMENT '结构化指标 JSON（数据库统计，未使用大模型）',
+  record_count   INT          DEFAULT NULL COMMENT '本周期有效康复记录数（运动+不适，排除软删除）',
+  generated_type VARCHAR(20)  DEFAULT NULL COMMENT '生成方式：rule（规则统计）/legacy（旧版总结）',
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '生成时间(重复生成时保留)',
+  updated_at     DATETIME     DEFAULT NULL COMMENT '最近一次重新生成/更新时间',
+  status         VARCHAR(20)  NOT NULL DEFAULT 'active' COMMENT '状态：active有效 / expired已过期（同周期有效记录不足3条时标记，不再展示）',
+  expired_at     DATETIME     DEFAULT NULL COMMENT '标记过期时间（同周期重新生成有效总结时清空）',
   PRIMARY KEY (id),
+  UNIQUE KEY uk_sum_patient_period (patient_id, period_start, period_end),
   KEY idx_sum_patient (patient_id, created_at),
+  KEY idx_sum_patient_period_days (patient_id, period_days, period_end),
   CONSTRAINT fk_sum_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='阶段总结表(历史独立保存)';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='阶段总结表(同患者同周期唯一，重复生成更新原记录)';
 
 -- ---------- 4.15 知识文档表 ----------
 DROP TABLE IF EXISTS t_knowledge_doc;

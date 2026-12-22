@@ -52,7 +52,7 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, nextTick, onMounted, onUnmounted } from 'vue' // [冗余清理 2026-12-22] 已移除未使用的 computed
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getPatientChatSessions, getPatientChatMessages, sendPatientChatMessage } from '../../api/patient'

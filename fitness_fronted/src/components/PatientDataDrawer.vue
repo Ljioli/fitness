@@ -125,6 +125,29 @@
           </div>
         </div>
 
+        <div class="pd-section" data-section="stage-summary">
+          <div class="pd-title">阶段总结</div>
+          <template v-if="detail.data?.aiSummaryAuthorized">
+            <p class="pd-week">{{ detail.data.aiSummaryNotice || '患者已授权查看阶段总结' }}</p>
+            <template v-if="detail.data.stageSummaries && detail.data.stageSummaries.length">
+              <div v-for="s in detail.data.stageSummaries" :key="s.id" class="pd-sum-item">
+                <div class="pd-sum-head">
+                  <strong>近{{ s.periodDays || '—' }}天 · {{ fmtDate(s.periodStart) }} 至 {{ fmtDate(s.periodEnd) }}</strong>
+                  <span class="pd-sum-tags">
+                    <el-tag size="small" :type="riskTagType(s.riskLevel)">{{ s.riskLevelText || '无风险事件' }}</el-tag>
+                    <el-tag size="small" type="info">{{ s.generatedTypeText || '旧版总结' }}</el-tag>
+                  </span>
+                </div>
+                <p class="pd-week">有效记录 {{ s.recordCount ?? 0 }} 条 · 更新于 {{ fmtDateTime(s.updatedAt || s.createdAt) }}</p>
+                <p v-if="s.metrics" class="pd-sum-metrics">{{ summaryMetricsLine(s) }}</p>
+                <div class="pd-sum-content">{{ s.content }}</div>
+              </div>
+            </template>
+            <div v-else class="pd-empty">患者暂未生成阶段总结</div>
+          </template>
+          <div v-else class="pd-empty pd-not-auth">{{ detail.data?.aiSummaryNotice || '患者未授权查看阶段总结' }}</div>
+        </div>
+
         <div v-if="detail.request?.description" class="pd-section">
           <div class="pd-title">求助描述</div>
           <p class="pd-desc">{{ detail.request.description }}</p>
@@ -146,7 +169,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { getTherapistPatientData } from '../api/therapist'
-import { fmtDateTime } from '../utils/format'
+import { fmtDateTime, fmtDate } from '../utils/format'
 import PatientRiskHistoryDialog from './PatientRiskHistoryDialog.vue'
 
 const props = defineProps({
@@ -173,6 +196,27 @@ function painLine(row) {
     parts.push(`疼痛 ${row.painBefore ?? '—'} → ${row.painAfter ?? '—'}`)
   }
   if (row.rpe != null) parts.push(`疲劳 ${row.rpe}/10`)
+  return parts.join(' · ')
+}
+
+function riskTagType(level) {
+  if (level === 'high') return 'danger'
+  if (level === 'medium') return 'warning'
+  if (level === 'low') return 'success'
+  return 'info'
+}
+
+function summaryMetricsLine(s) {
+  const m = s.metrics || {}
+  const parts = [
+    `运动 ${m.exerciseCount ?? 0} 次`,
+    `训练 ${m.trainingDays ?? 0} 天`,
+    `总时长 ${m.totalDuration ?? 0} 分钟`,
+    `不适 ${m.discomfortCount ?? 0} 次`,
+    `中重度不适 ${m.moderateSevereCount ?? 0} 次`,
+    `风险事件 ${m.riskEventCount ?? 0} 次`
+  ]
+  if (m.avgPainAfter != null) parts.push(`平均训练后疼痛 ${m.avgPainAfter}`)
   return parts.join(' · ')
 }
 
@@ -209,6 +253,12 @@ watch(() => [props.modelValue, props.requestId], async ([open, id]) => {
 .pd-empty { font-size: 12.5px; color: var(--text-3); padding: 14px; text-align: center; background: #f8faf9; border: 1px dashed var(--line); }
 .pd-not-auth { color: #b3702a; background: #fdf9ec; border-color: #e5c76b; }
 .pd-desc { font-size: 13px; line-height: 1.8; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+.pd-sum-item { padding: 10px 12px; margin-bottom: 10px; background: #f8faf9; border: 1px solid var(--line); }
+.pd-sum-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pd-sum-head strong { font-size: 12.5px; color: var(--text); }
+.pd-sum-tags { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.pd-sum-metrics { margin-bottom: 8px; font-size: 11.5px; line-height: 1.7; color: var(--g-dark); word-break: break-word; }
+.pd-sum-content { max-height: 260px; overflow-y: auto; padding: 8px 10px; background: #fff; border: 1px solid var(--line); font-size: 12px; line-height: 1.8; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
 .cell-main { font-size: 12.5px; line-height: 1.6; color: var(--text); word-break: break-word; }
 .cell-sub { margin-top: 2px; font-size: 11.5px; line-height: 1.55; color: var(--text-2); word-break: break-word; }
 </style>

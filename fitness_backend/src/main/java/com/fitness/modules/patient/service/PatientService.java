@@ -2,6 +2,8 @@ package com.fitness.modules.patient.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fitness.common.BizConstants;
 import com.fitness.common.BusinessException;
 import com.fitness.common.ResultCode;
@@ -41,11 +43,13 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+// [冗余清理 2026-12-22] 未使用的 import，已注释：import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 @Service
@@ -69,8 +73,15 @@ public class PatientService {
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter DATETIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final ObjectMapper JSON = new ObjectMapper();
 
-    private static final Set<String> AUTH_TYPES = Set.of("basic", "exercise", "discomfort");
+    private static final Set<String> AUTH_TYPES = Set.of("basic", "exercise", "discomfort", "ai_summary");
+    private static final Set<Integer> SUMMARY_PERIOD_DAYS = Set.of(7, 14, 30);
+    private static final int SUMMARY_MIN_RECORDS = 3;
+    private static final int SUMMARY_CONTENT_MAX = 4000;
+    private static final String SUMMARY_GENERATED_TYPE = "rule";
+    private static final String SUMMARY_STATUS_ACTIVE = "active";
+    private static final String SUMMARY_STATUS_EXPIRED = "expired";
 
     public Patient requirePatient(Long userId) {
         Patient p = patientMapper.selectOne(new LambdaQueryWrapper<Patient>().eq(Patient::getUserId, userId));
@@ -434,97 +445,981 @@ public class PatientService {
 
     // ================= 阶段总结 =================
 
-    public List<Map<String, Object>> summaries(Long userId) {
+    public List<Map<String, Object>> summaries(Long userId, Integer periodDays) {
         Patient patient = requirePatient(userId);
-        List<StageSummary> list = stageSummaryMapper.selectList(new LambdaQueryWrapper<StageSummary>()
-                .eq(StageSummary::getPatientId, patient.getId())
+        return summariesForPatient(patient.getId(), periodDays);
+    }
+
+    /** 供康复师在授权后复用同一份结构化阶段总结；调用方必须先校验 ai_summary 授权 */
+    public List<Map<String, Object>> summariesForPatient(Long patientId) {
+        return summariesForPatient(patientId, null);
+    }
+
+    private List<Map<String, Object>> summariesForPatient(Long patientId, Integer periodDays) {
+        LambdaQueryWrapper<StageSummary> qw = new LambdaQueryWrapper<StageSummary>()
+                .eq(StageSummary::getPatientId, patientId)
+                .eq(StageSummary::getStatus, SUMMARY_STATUS_ACTIVE);
+        if (periodDays != null) {
+            int days = normalizeSummaryPeriodDays(periodDays);
+            qw.eq(StageSummary::getPeriodDays, days);
+        }
+        qw.orderByDesc(StageSummary::getPeriodEnd)
                 .orderByDesc(StageSummary::getCreatedAt)
-                .orderByDesc(StageSummary::getId));
-        return list.stream().map(s -> {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", s.getId());
-            m.put("periodStart", s.getPeriodStart());
-            m.put("periodEnd", s.getPeriodEnd());
-            m.put("content", s.getContent());
-            m.put("dataBasis", s.getDataBasis());
-            m.put("createdAt", s.getCreatedAt());
-            return m;
-        }).collect(Collectors.toList());
+                .orderByDesc(StageSummary::getId);
+        List<StageSummary> list = stageSummaryMapper.selectList(qw);
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (list != null) {
+            for (StageSummary s : list) {
+                result.add(summaryMap(s));
+            }
+        }
+        return result;
+    }
+
+    public Map<String, Object> summaryDetail(Long userId, Long id) {
+        Patient patient = requirePatient(userId);
+        StageSummary summary = id == null ? null : stageSummaryMapper.selectById(id);
+        if (summary == null || !patient.getId().equals(summary.getPatientId())) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "阶段总结不存在");
+        }
+        if (SUMMARY_STATUS_EXPIRED.equals(summary.getStatus())) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(),
+                    "该阶段总结已过期（同周期有效记录已不足 3 条），请继续记录后重新生成");
+        }
+        return summaryMap(summary);
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public Map<String, Object> generateSummary(Long userId) {
+    public Map<String, Object> generateSummary(Long userId, Integer periodDays) {
         Patient patient = requirePatient(userId);
+        int days = normalizeSummaryPeriodDays(periodDays);
         LocalDate end = LocalDate.now();
-        LocalDate start = end.minusDays(13);
-        List<ExerciseRecord> exercises = exerciseRecordMapper.selectList(new LambdaQueryWrapper<ExerciseRecord>()
-                .eq(ExerciseRecord::getPatientId, patient.getId())
+        LocalDate start = end.minusDays(days - 1L);
+
+        List<ExerciseRecord> exercises = loadSummaryExercises(patient.getId(), start, end);
+        List<DiscomfortRecord> discomforts = loadSummaryDiscomforts(patient.getId(), start, end);
+        int recordCount = exercises.size() + discomforts.size();
+        if (recordCount < SUMMARY_MIN_RECORDS) {
+            return insufficientSummary(patient.getId(), days, start, end,
+                    exercises.size(), discomforts.size(), recordCount);
+        }
+
+        List<RiskAlert> alerts = loadSummaryAlerts(patient.getId(), exercises, discomforts);
+        List<Map<String, Object>> guidances = loadQualifyingGuidances(patient.getId(), start, end);
+        Map<String, Object> metrics = computeMetrics(exercises, discomforts, alerts, start, end);
+        metrics.put("recordCount", recordCount);
+
+        LocalDate prevEnd = start.minusDays(1);
+        LocalDate prevStart = prevEnd.minusDays(days - 1L);
+        List<ExerciseRecord> prevExercises = loadSummaryExercises(patient.getId(), prevStart, prevEnd);
+        List<DiscomfortRecord> prevDiscomforts = loadSummaryDiscomforts(patient.getId(), prevStart, prevEnd);
+        List<RiskAlert> prevAlerts = loadSummaryAlerts(patient.getId(), prevExercises, prevDiscomforts);
+        metrics.put("previousPeriod", buildPreviousPeriod(prevExercises, prevDiscomforts, prevAlerts,
+                prevStart, prevEnd, metrics));
+        metrics.put("guidanceCount", guidances.size());
+        metrics.put("guidances", guidances);
+
+        String riskLevel = String.valueOf(metrics.get("highestRiskLevel"));
+        String content = truncateSummaryContent(buildSummaryContent(days, start, end, metrics));
+        String dataBasis = buildDataBasis(start, end, days, recordCount, exercises.size(), discomforts.size(),
+                intVal(metrics, "riskAlertCount"), riskEventCount(metrics), guidances.size(), metrics);
+        String metricsJson = writeMetricsJson(metrics);
+        LocalDateTime now = LocalDateTime.now();
+
+        StageSummary existing = findSamePeriodSummary(patient.getId(), start, end);
+        boolean regenerated = existing != null;
+        StageSummary summary = regenerated ? existing : new StageSummary();
+        if (!regenerated) {
+            summary.setPatientId(patient.getId());
+            summary.setPeriodStart(start);
+            summary.setPeriodEnd(end);
+            summary.setCreatedAt(now);
+        }
+        summary.setPeriodDays(days);
+        summary.setContent(content);
+        summary.setDataBasis(dataBasis);
+        summary.setRiskLevel(riskLevel);
+        summary.setMetricsJson(metricsJson);
+        summary.setRecordCount(recordCount);
+        summary.setGeneratedType(SUMMARY_GENERATED_TYPE);
+        summary.setStatus(SUMMARY_STATUS_ACTIVE);
+        summary.setExpiredAt(null);
+        summary.setUpdatedAt(now);
+        if (regenerated) {
+            stageSummaryMapper.updateById(summary);
+        } else {
+            stageSummaryMapper.insert(summary);
+        }
+
+        Map<String, Object> result = summaryMap(summary);
+        result.put("generated", true);
+        result.put("regenerated", regenerated);
+        result.put("updated", regenerated);
+        result.put("message", regenerated
+                ? "近" + days + "天阶段总结已重新生成，并更新原总结记录"
+                : "已根据近" + days + "天记录生成阶段总结");
+        return result;
+    }
+
+    private List<ExerciseRecord> loadSummaryExercises(Long patientId, LocalDate start, LocalDate end) {
+        List<ExerciseRecord> list = exerciseRecordMapper.selectList(new LambdaQueryWrapper<ExerciseRecord>()
+                .eq(ExerciseRecord::getPatientId, patientId)
                 .ge(ExerciseRecord::getExerciseDate, start)
-                .le(ExerciseRecord::getExerciseDate, end));
-        List<DiscomfortRecord> discomforts = discomfortRecordMapper.selectList(new LambdaQueryWrapper<DiscomfortRecord>()
-                .eq(DiscomfortRecord::getPatientId, patient.getId())
+                .le(ExerciseRecord::getExerciseDate, end)
+                .orderByAsc(ExerciseRecord::getExerciseDate)
+                .orderByAsc(ExerciseRecord::getId));
+        return list == null ? new ArrayList<>() : list;
+    }
+
+    private List<DiscomfortRecord> loadSummaryDiscomforts(Long patientId, LocalDate start, LocalDate end) {
+        List<DiscomfortRecord> list = discomfortRecordMapper.selectList(new LambdaQueryWrapper<DiscomfortRecord>()
+                .eq(DiscomfortRecord::getPatientId, patientId)
                 .ge(DiscomfortRecord::getOccurTime, start.atStartOfDay())
                 .le(DiscomfortRecord::getOccurTime, end.atTime(23, 59, 59))
                 .orderByDesc(DiscomfortRecord::getOccurTime)
                 .orderByDesc(DiscomfortRecord::getId));
+        return list == null ? new ArrayList<>() : list;
+    }
 
-        int totalMinutes = exercises.stream().mapToInt(e -> e.getDuration() == null ? 0 : e.getDuration()).sum();
-        int avgMinutes = exercises.isEmpty() ? 0 : Math.round((float) totalMinutes / exercises.size());
-        // 严重程度统一按字典中文口径统计，兼容旧中文值与新英文编码（mild/moderate/severe）
-        long mild = 0;
-        long moderate = 0;
-        long severe = 0;
+    /**
+     * 按来源记录（本周期未删除的运动/不适记录）筛选风险预警，不按预警生成时间截断。
+     * 这样补记旧记录、编辑旧记录升风险或预警跨天生成时，记录数与风险事件数口径保持一致。
+     */
+    private List<RiskAlert> loadSummaryAlerts(Long patientId, List<ExerciseRecord> exercises,
+                                              List<DiscomfortRecord> discomforts) {
+        Set<Long> exerciseIds = new LinkedHashSet<>();
+        if (exercises != null) {
+            for (ExerciseRecord e : exercises) {
+                if (e != null && e.getId() != null) {
+                    exerciseIds.add(e.getId());
+                }
+            }
+        }
+        Set<Long> discomfortIds = new LinkedHashSet<>();
+        if (discomforts != null) {
+            for (DiscomfortRecord d : discomforts) {
+                if (d != null && d.getId() != null) {
+                    discomfortIds.add(d.getId());
+                }
+            }
+        }
+        List<RiskAlert> result = new ArrayList<>();
+        List<RiskAlert> all = riskService.alertsByPatient(patientId);
+        if (all == null) {
+            return result;
+        }
+        for (RiskAlert alert : all) {
+            if (alert == null || alert.getSourceId() == null) {
+                continue;
+            }
+            if (RiskService.SOURCE_EXERCISE.equals(alert.getSourceType())
+                    && exerciseIds.contains(alert.getSourceId())) {
+                result.add(alert);
+            } else if (RiskService.SOURCE_DISCOMFORT.equals(alert.getSourceType())
+                    && discomfortIds.contains(alert.getSourceId())) {
+                result.add(alert);
+            }
+        }
+        return result;
+    }
+
+    private StageSummary findSamePeriodSummary(Long patientId, LocalDate start, LocalDate end) {
+        return stageSummaryMapper.selectOne(new LambdaQueryWrapper<StageSummary>()
+                .eq(StageSummary::getPatientId, patientId)
+                .eq(StageSummary::getPeriodStart, start)
+                .eq(StageSummary::getPeriodEnd, end)
+                .last("LIMIT 1"));
+    }
+
+    private Map<String, Object> insufficientSummary(Long patientId, int days, LocalDate start, LocalDate end,
+                                                    int exerciseCount, int discomfortCount, int recordCount) {
+        // 数据不足时不生成正式总结；若同周期已有旧总结，则标记过期并从列表/详情/康复师授权查看中隐藏，
+        // 避免继续展示包含已删除或过期统计的旧内容。
+        StageSummary existing = findSamePeriodSummary(patientId, start, end);
+        boolean oldSummaryExpired = existing != null;
+        boolean oldSummaryMarkedNow = false;
+        if (existing != null && !SUMMARY_STATUS_EXPIRED.equals(existing.getStatus())) {
+            LocalDateTime now = LocalDateTime.now();
+            existing.setStatus(SUMMARY_STATUS_EXPIRED);
+            existing.setExpiredAt(now);
+            existing.setUpdatedAt(now);
+            stageSummaryMapper.updateById(existing);
+            oldSummaryMarkedNow = true;
+        }
+
+        int missing = SUMMARY_MIN_RECORDS - recordCount;
+        List<String> needRecords = new ArrayList<>();
+        needRecords.add("还需继续记录 " + missing + " 条运动或不适记录；运动与不适记录合计至少需要 "
+                + SUMMARY_MIN_RECORDS + " 条才生成正式总结。");
+        if (exerciseCount == 0) {
+            needRecords.add("当前周期还没有运动记录，建议先记录一次运动项目、时长、强度与完成情况。");
+        }
+        if (discomfortCount == 0) {
+            needRecords.add("如出现不适，请及时记录不适部位、症状类型、严重程度、疼痛评分与发生时间。");
+        }
+        needRecords.add("已删除的记录不计入统计，请确认记录已保存成功后再重新生成。");
+
+        StringBuilder message = new StringBuilder();
+        message.append("近").append(days).append("天运动与不适记录合计仅 ").append(recordCount)
+                .append(" 条，至少需要 ").append(SUMMARY_MIN_RECORDS)
+                .append(" 条才能生成正式阶段总结；请先继续记录 ").append(missing).append(" 条康复记录。");
+        if (oldSummaryMarkedNow) {
+            message.append("原同周期阶段总结已标记为过期并从列表、详情与康复师授权查看中隐藏，不再展示；继续记录后可重新生成替换原记录。");
+            needRecords.add("原同周期阶段总结已标记为过期并隐藏，不再展示已删除记录对应的旧统计。");
+        } else if (oldSummaryExpired) {
+            message.append("该周期原阶段总结已处于过期状态，不再展示；继续记录后可重新生成替换原记录。");
+        }
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("generated", false);
+        result.put("insufficient", true);
+        result.put("periodDays", days);
+        result.put("periodStart", start);
+        result.put("periodEnd", end);
+        result.put("exerciseCount", exerciseCount);
+        result.put("discomfortCount", discomfortCount);
+        result.put("recordCount", recordCount);
+        result.put("requiredCount", SUMMARY_MIN_RECORDS);
+        result.put("missingCount", missing);
+        result.put("oldSummaryExpired", oldSummaryExpired);
+        result.put("oldSummaryMarkedNow", oldSummaryMarkedNow);
+        result.put("expiredSummaryId", existing == null ? null : existing.getId());
+        result.put("needRecords", needRecords);
+        result.put("message", message.toString());
+        return result;
+    }
+
+    private List<Map<String, Object>> loadQualifyingGuidances(Long patientId, LocalDate start, LocalDate end) {
+        List<HelpRequest> requests = helpRequestMapper.selectList(new LambdaQueryWrapper<HelpRequest>()
+                .eq(HelpRequest::getPatientId, patientId)
+                .ne(HelpRequest::getStatus, "rejected")
+                .orderByDesc(HelpRequest::getCreatedAt)
+                .orderByDesc(HelpRequest::getId));
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (requests == null) {
+            return result;
+        }
+        for (HelpRequest request : requests) {
+            Guidance guidance = guidanceMapper.selectOne(new LambdaQueryWrapper<Guidance>()
+                    .eq(Guidance::getRequestId, request.getId()).last("LIMIT 1"));
+            if (guidance == null || guidance.getContent() == null || guidance.getContent().isBlank()) {
+                continue;
+            }
+            LocalDateTime when = guidance.getUpdatedAt() != null ? guidance.getUpdatedAt() : guidance.getCreatedAt();
+            boolean inPeriod = when != null && !when.toLocalDate().isBefore(start) && !when.toLocalDate().isAfter(end);
+            boolean currentActive = "serving".equals(request.getStatus()) || "accepted".equals(request.getStatus());
+            if (!inPeriod && !currentActive) {
+                continue;
+            }
+            Long therapistId = guidance.getTherapistId() != null ? guidance.getTherapistId() : request.getTherapistId();
+            Therapist therapist = therapistId == null ? null : therapistMapper.selectById(therapistId);
+            User therapistUser = therapist == null ? null : userMapper.selectById(therapist.getUserId());
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("guidanceId", guidance.getId());
+            item.put("requestId", request.getId());
+            item.put("requestStatus", request.getStatus());
+            item.put("requestStatusText", BizConstants.statusText(request.getStatus()));
+            item.put("therapistName", therapistUser == null ? "康复师" : therapistUser.getRealName());
+            item.put("therapistTitle", therapist == null || therapist.getTitle() == null ? "" : therapist.getTitle());
+            item.put("updatedAt", fmtDateTime(when));
+            item.put("inPeriod", inPeriod);
+            item.put("currentActive", currentActive);
+            item.put("scopeText", inPeriod && currentActive ? "本周期内且当前有效"
+                    : (inPeriod ? "本周期内" : "当前有效"));
+            item.put("content", guidance.getContent().trim());
+            result.add(item);
+        }
+        result.sort((a, b) -> String.valueOf(b.get("updatedAt")).compareTo(String.valueOf(a.get("updatedAt"))));
+        return result;
+    }
+
+    private Map<String, Object> computeMetrics(List<ExerciseRecord> exercises, List<DiscomfortRecord> discomforts,
+                                               List<RiskAlert> alerts, LocalDate start, LocalDate end) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        int exerciseCount = exercises.size();
+        int totalDuration = 0;
+        int durationRecordedCount = 0;
+        Set<LocalDate> trainingDays = new TreeSet<>();
+        int completedCount = 0;
+        int partialCount = 0;
+        int stoppedCount = 0;
+        int completionUnsetCount = 0;
+        int painBeforeSum = 0;
+        int painBeforeCount = 0;
+        int painAfterSum = 0;
+        int painAfterCount = 0;
+        int painChangeSum = 0;
+        int painChangeCount = 0;
+        for (ExerciseRecord e : exercises) {
+            if (e.getExerciseDate() != null) {
+                trainingDays.add(e.getExerciseDate());
+            }
+            if (e.getDuration() != null) {
+                totalDuration += e.getDuration();
+                durationRecordedCount++;
+            }
+            String completionText = rehabRecordSupport.textOf(RehabRecordSupport.DICT_COMPLETION,
+                    e.getCompletionStatus());
+            if ("已完成".equals(completionText)) {
+                completedCount++;
+            } else if ("部分完成".equals(completionText)) {
+                partialCount++;
+            } else if ("中途停止".equals(completionText)) {
+                stoppedCount++;
+            } else {
+                completionUnsetCount++;
+            }
+            if (e.getPainBefore() != null) {
+                painBeforeSum += e.getPainBefore();
+                painBeforeCount++;
+            }
+            if (e.getPainAfter() != null) {
+                painAfterSum += e.getPainAfter();
+                painAfterCount++;
+            }
+            if (e.getPainBefore() != null && e.getPainAfter() != null) {
+                painChangeSum += e.getPainAfter() - e.getPainBefore();
+                painChangeCount++;
+            }
+        }
+        m.put("exerciseCount", exerciseCount);
+        m.put("trainingDays", trainingDays.size());
+        m.put("totalDuration", totalDuration);
+        m.put("durationRecordedCount", durationRecordedCount);
+        m.put("avgDuration", durationRecordedCount > 0
+                ? round1((double) totalDuration / durationRecordedCount) : null);
+        m.put("completedCount", completedCount);
+        m.put("partialCount", partialCount);
+        m.put("stoppedCount", stoppedCount);
+        m.put("completionUnsetCount", completionUnsetCount);
+        m.put("completionRate", exerciseCount > 0 ? round1(completedCount * 100.0 / exerciseCount) : null);
+        m.put("painBeforeRecordedCount", painBeforeCount);
+        m.put("painAfterRecordedCount", painAfterCount);
+        m.put("painChangeRecordedCount", painChangeCount);
+        m.put("avgPainBefore", painBeforeCount > 0 ? round1((double) painBeforeSum / painBeforeCount) : null);
+        m.put("avgPainAfter", painAfterCount > 0 ? round1((double) painAfterSum / painAfterCount) : null);
+        m.put("painChange", painChangeCount > 0 ? round1((double) painChangeSum / painChangeCount) : null);
+
+        int mildCount = 0;
+        int moderateCount = 0;
+        int severeCount = 0;
+        int severityUnsetCount = 0;
+        Map<String, Integer> rawBodyPartCounts = new LinkedHashMap<>();
         for (DiscomfortRecord d : discomforts) {
             String severityText = rehabRecordSupport.textOf(RehabRecordSupport.DICT_SEVERITY, d.getSeverity());
             if ("轻度".equals(severityText)) {
-                mild++;
+                mildCount++;
             } else if ("中度".equals(severityText)) {
-                moderate++;
+                moderateCount++;
             } else if ("重度".equals(severityText)) {
-                severe++;
+                severeCount++;
+            } else {
+                severityUnsetCount++;
             }
+            String part = rehabRecordSupport.bodyPartDisplay(d);
+            if (part == null || part.isBlank()) {
+                part = "未填写部位";
+            }
+            rawBodyPartCounts.merge(part, 1, Integer::sum);
+        }
+        List<Map.Entry<String, Integer>> bodyParts = new ArrayList<>(rawBodyPartCounts.entrySet());
+        bodyParts.sort((a, b) -> {
+            int c = Integer.compare(b.getValue(), a.getValue());
+            return c != 0 ? c : a.getKey().compareTo(b.getKey());
+        });
+        Map<String, Integer> bodyPartCounts = new LinkedHashMap<>();
+        for (Map.Entry<String, Integer> entry : bodyParts) {
+            bodyPartCounts.put(entry.getKey(), entry.getValue());
+        }
+        m.put("discomfortCount", discomforts.size());
+        m.put("mildCount", mildCount);
+        m.put("moderateCount", moderateCount);
+        m.put("severeCount", severeCount);
+        m.put("severityUnsetCount", severityUnsetCount);
+        m.put("moderateSevereCount", moderateCount + severeCount);
+        m.put("bodyPartCounts", bodyPartCounts);
+        m.put("topBodyPart", bodyParts.isEmpty() ? null : bodyParts.get(0).getKey());
+        m.put("topBodyPartCount", bodyParts.isEmpty() ? 0 : bodyParts.get(0).getValue());
+
+        List<DiscomfortRecord> sortedDiscomforts = new ArrayList<>(discomforts);
+        sortedDiscomforts.sort((a, b) -> {
+            LocalDateTime ta = a.getOccurTime();
+            LocalDateTime tb = b.getOccurTime();
+            if (ta == null && tb == null) {
+                return Long.compare(idOf(b.getId()), idOf(a.getId()));
+            }
+            if (ta == null) {
+                return 1;
+            }
+            if (tb == null) {
+                return -1;
+            }
+            int c = tb.compareTo(ta);
+            return c != 0 ? c : Long.compare(idOf(b.getId()), idOf(a.getId()));
+        });
+        if (sortedDiscomforts.isEmpty()) {
+            m.put("latestDiscomfort", null);
+        } else {
+            DiscomfortRecord latest = sortedDiscomforts.get(0);
+            Map<String, Object> latestMap = new LinkedHashMap<>();
+            latestMap.put("id", latest.getId());
+            latestMap.put("occurTime", fmtDateTime(latest.getOccurTime()));
+            latestMap.put("bodyPart", rehabRecordSupport.bodyPartDisplay(latest));
+            latestMap.put("severity", latest.getSeverity());
+            latestMap.put("severityText", rehabRecordSupport.textOf(RehabRecordSupport.DICT_SEVERITY,
+                    latest.getSeverity()));
+            latestMap.put("painScore", latest.getPainScore());
+            latestMap.put("symptomTypeText", rehabRecordSupport.textOf(RehabRecordSupport.DICT_SYMPTOM,
+                    latest.getSymptomType()));
+            latestMap.put("description", latest.getDescription());
+            m.put("latestDiscomfort", latestMap);
         }
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("【康复阶段总结】\n统计周期：").append(start).append(" 至 ").append(end).append("\n");
-        sb.append("本周期共记录运动 ").append(exercises.size()).append(" 次，累计 ").append(totalMinutes)
-                .append(" 分钟，平均每次 ").append(avgMinutes).append(" 分钟；记录不适 ").append(discomforts.size())
-                .append(" 次（轻度 ").append(mild).append(" 次、中度 ").append(moderate).append(" 次、重度 ").append(severe).append(" 次）。\n");
-        if (!discomforts.isEmpty()) {
-            DiscomfortRecord latest = discomforts.get(0);
-            sb.append("最近一次不适记录：").append(rehabRecordSupport.bodyPartDisplay(latest));
-            if (latest.getDescription() != null && !latest.getDescription().isBlank()) {
-                sb.append(" — ").append(latest.getDescription());
+        int riskLowCount = 0;
+        int riskMediumCount = 0;
+        int riskHighCount = 0;
+        RiskAlert latestRiskEvent = null;
+        for (RiskAlert alert : alerts) {
+            if (RiskService.STATUS_CLOSED.equals(alert.getStatus())) {
+                continue;
             }
-            String severityText = rehabRecordSupport.textOf(RehabRecordSupport.DICT_SEVERITY, latest.getSeverity());
-            if (severityText != null) {
-                sb.append("（").append(severityText).append("）");
+            if ("high".equals(alert.getRiskLevel())) {
+                riskHighCount++;
+            } else if ("medium".equals(alert.getRiskLevel())) {
+                riskMediumCount++;
+            } else if ("low".equals(alert.getRiskLevel())) {
+                riskLowCount++;
+            } else {
+                continue;
             }
-            sb.append("\n");
+            if ("high".equals(alert.getRiskLevel()) || "medium".equals(alert.getRiskLevel())) {
+                if (latestRiskEvent == null || compareAlertTimeDesc(alert, latestRiskEvent) < 0) {
+                    latestRiskEvent = alert;
+                }
+            }
         }
-        Guidance guidance = latestGuidance(patient.getId());
-        if (guidance != null && guidance.getContent() != null) {
-            sb.append("康复师指导建议：").append(guidance.getContent()).append("\n");
+        int riskEventCount = riskHighCount + riskMediumCount;
+        String highestRiskLevel = riskHighCount > 0 ? "high"
+                : (riskMediumCount > 0 ? "medium" : (riskLowCount > 0 ? "low" : "none"));
+        m.put("riskAlertCount", riskLowCount + riskMediumCount + riskHighCount);
+        m.put("riskLowCount", riskLowCount);
+        m.put("riskMediumCount", riskMediumCount);
+        m.put("riskHighCount", riskHighCount);
+        m.put("riskEventCount", riskEventCount);
+        m.put("highestRiskLevel", highestRiskLevel);
+        m.put("highestRiskLevelText", summaryRiskLevelText(highestRiskLevel));
+        if (latestRiskEvent == null) {
+            m.put("latestRiskEvent", null);
+        } else {
+            Map<String, Object> risk = new LinkedHashMap<>();
+            risk.put("id", latestRiskEvent.getId());
+            risk.put("riskLevel", latestRiskEvent.getRiskLevel());
+            risk.put("riskLevelText", BizConstants.riskLevelText(latestRiskEvent.getRiskLevel()));
+            risk.put("ruleCode", latestRiskEvent.getRuleCode());
+            risk.put("message", latestRiskEvent.getMessage());
+            risk.put("suggestion", latestRiskEvent.getSuggestion());
+            risk.put("status", latestRiskEvent.getStatus());
+            risk.put("statusText", BizConstants.riskStatusText(latestRiskEvent.getStatus()));
+            risk.put("sourceType", latestRiskEvent.getSourceType());
+            risk.put("sourceTypeText", BizConstants.riskSourceText(latestRiskEvent.getSourceType()));
+            risk.put("createdAt", fmtDateTime(latestRiskEvent.getCreatedAt()));
+            m.put("latestRiskEvent", risk);
         }
-        sb.append("建议：保持规律记录与适度训练；如不适持续或加重，请及时联系康复师或就医。");
-
-        StageSummary summary = new StageSummary();
-        summary.setPatientId(patient.getId());
-        summary.setPeriodStart(start);
-        summary.setPeriodEnd(end);
-        summary.setContent(sb.toString());
-        summary.setDataBasis("运动记录" + exercises.size() + "条，不适记录" + discomforts.size() + "条"
-                + (guidance == null ? "" : "，康复师指导建议1条"));
-        stageSummaryMapper.insert(summary);
-
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("id", summary.getId());
-        m.put("periodStart", summary.getPeriodStart());
-        m.put("periodEnd", summary.getPeriodEnd());
-        m.put("content", summary.getContent());
-        m.put("dataBasis", summary.getDataBasis());
-        m.put("createdAt", summary.getCreatedAt());
+        m.put("trend", buildTrend(exercises, discomforts, start, end));
         return m;
+    }
+
+    private List<Map<String, Object>> buildTrend(List<ExerciseRecord> exercises,
+                                                 List<DiscomfortRecord> discomforts,
+                                                 LocalDate start, LocalDate end) {
+        Map<LocalDate, SummaryDay> days = new LinkedHashMap<>();
+        LocalDate cursor = start;
+        while (!cursor.isAfter(end)) {
+            days.put(cursor, new SummaryDay());
+            cursor = cursor.plusDays(1);
+        }
+        for (ExerciseRecord e : exercises) {
+            SummaryDay day = e.getExerciseDate() == null ? null : days.get(e.getExerciseDate());
+            if (day == null) {
+                continue;
+            }
+            day.exerciseCount++;
+            if (e.getDuration() != null) {
+                day.duration += e.getDuration();
+            }
+            if (e.getPainAfter() != null) {
+                day.painAfterSum += e.getPainAfter();
+                day.painAfterCount++;
+            }
+        }
+        for (DiscomfortRecord d : discomforts) {
+            SummaryDay day = d.getOccurTime() == null ? null : days.get(d.getOccurTime().toLocalDate());
+            if (day != null) {
+                day.discomfortCount++;
+            }
+        }
+        List<Map<String, Object>> trend = new ArrayList<>();
+        for (Map.Entry<LocalDate, SummaryDay> entry : days.entrySet()) {
+            SummaryDay day = entry.getValue();
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("date", entry.getKey().toString());
+            item.put("exerciseCount", day.exerciseCount);
+            item.put("duration", day.duration);
+            item.put("discomfortCount", day.discomfortCount);
+            item.put("avgPainAfter", day.painAfterCount > 0
+                    ? round1((double) day.painAfterSum / day.painAfterCount) : null);
+            trend.add(item);
+        }
+        return trend;
+    }
+
+    private Map<String, Object> buildPreviousPeriod(List<ExerciseRecord> exercises,
+                                                    List<DiscomfortRecord> discomforts,
+                                                    List<RiskAlert> alerts,
+                                                    LocalDate prevStart, LocalDate prevEnd,
+                                                    Map<String, Object> current) {
+        Map<String, Object> full = computeMetrics(exercises, discomforts, alerts, prevStart, prevEnd);
+        Map<String, Object> prev = new LinkedHashMap<>();
+        prev.put("periodStart", prevStart.toString());
+        prev.put("periodEnd", prevEnd.toString());
+        boolean hasData = !exercises.isEmpty() || !discomforts.isEmpty();
+        prev.put("hasData", hasData);
+        if (!hasData) {
+            prev.put("message", "上一周期暂无有效康复记录");
+            return prev;
+        }
+        String[] copyKeys = {"exerciseCount", "trainingDays", "totalDuration", "avgDuration",
+                "completedCount", "partialCount", "stoppedCount", "completionRate",
+                "avgPainBefore", "avgPainAfter", "painChange", "discomfortCount",
+                "mildCount", "moderateCount", "severeCount", "moderateSevereCount",
+                "riskEventCount", "riskHighCount", "riskMediumCount", "riskLowCount",
+                "highestRiskLevel", "highestRiskLevelText"};
+        for (String key : copyKeys) {
+            prev.put(key, full.get(key));
+        }
+        Map<String, Object> delta = new LinkedHashMap<>();
+        for (String key : new String[]{"exerciseCount", "trainingDays", "totalDuration", "avgDuration",
+                "completionRate", "avgPainAfter", "painChange", "discomfortCount",
+                "moderateSevereCount", "riskEventCount"}) {
+            Object curObj = current.get(key);
+            Object prevObj = full.get(key);
+            if (curObj instanceof Number && prevObj instanceof Number) {
+                delta.put(key, round1(((Number) curObj).doubleValue() - ((Number) prevObj).doubleValue()));
+            }
+        }
+        prev.put("delta", delta);
+        return prev;
+    }
+
+    private String buildSummaryContent(int days, LocalDate start, LocalDate end, Map<String, Object> m) {
+        StringBuilder sb = new StringBuilder();
+        int exerciseCount = intVal(m, "exerciseCount");
+        int discomfortCount = intVal(m, "discomfortCount");
+        int recordCount = exerciseCount + discomfortCount;
+        int trainingDays = intVal(m, "trainingDays");
+
+        sb.append("【一、本周期概况】\n");
+        sb.append("统计周期：").append(start).append(" 至 ").append(end).append("（近").append(days)
+                .append("天），共纳入有效康复记录 ").append(recordCount).append(" 条：运动记录 ")
+                .append(exerciseCount).append(" 条、不适记录 ").append(discomfortCount)
+                .append(" 条（已排除软删除记录）。");
+        if (trainingDays > 0) {
+            sb.append("本周期共有 ").append(trainingDays).append(" 天进行了运动训练。");
+        }
+        sb.append("\n\n");
+
+        sb.append("【二、训练情况】\n");
+        if (exerciseCount == 0) {
+            sb.append("本周期未记录运动训练。");
+        } else {
+            sb.append("本周期共运动 ").append(exerciseCount).append(" 次，训练天数 ").append(trainingDays)
+                    .append(" 天，累计时长 ").append(intVal(m, "totalDuration")).append(" 分钟");
+            Double avgDuration = doubleVal(m, "avgDuration");
+            if (avgDuration == null) {
+                sb.append("（未填写运动时长，平均时长暂无）");
+            } else {
+                sb.append("，平均每次 ").append(fmtNumber(avgDuration)).append(" 分钟（按已填时长的 ")
+                        .append(intVal(m, "durationRecordedCount")).append(" 条记录计算）");
+            }
+            sb.append("；完成情况：已完成 ").append(intVal(m, "completedCount")).append(" 次、部分完成 ")
+                    .append(intVal(m, "partialCount")).append(" 次、中途停止 ").append(intVal(m, "stoppedCount"))
+                    .append(" 次、未填写 ").append(intVal(m, "completionUnsetCount")).append(" 次，完成率 ");
+            Double completionRate = doubleVal(m, "completionRate");
+            sb.append(completionRate == null ? "暂无" : fmtNumber(completionRate) + "%").append("。");
+            Double avgPainAfter = doubleVal(m, "avgPainAfter");
+            if (avgPainAfter == null) {
+                sb.append("训练后疼痛暂无记录。");
+            } else {
+                sb.append("平均训练后疼痛 ").append(fmtNumber(avgPainAfter)).append(" 分（已记录 ")
+                        .append(intVal(m, "painAfterRecordedCount")).append(" 条）");
+                Double painChange = doubleVal(m, "painChange");
+                if (painChange == null) {
+                    sb.append("；训练前后疼痛变化暂无足够记录。");
+                } else {
+                    sb.append("；训练前后疼痛平均变化 ").append(fmtSigned(painChange))
+                            .append(" 分（正值表示训练后疼痛升高，基于 ")
+                            .append(intVal(m, "painChangeRecordedCount")).append(" 条同时填写前后评分的记录）。");
+                }
+            }
+        }
+        sb.append("\n\n");
+
+        sb.append("【三、不适与风险】\n");
+        if (discomfortCount == 0) {
+            sb.append("本周期未记录不适。");
+        } else {
+            sb.append("本周期共记录不适 ").append(discomfortCount).append(" 次，其中轻度 ")
+                    .append(intVal(m, "mildCount")).append(" 次、中度 ").append(intVal(m, "moderateCount"))
+                    .append(" 次、重度 ").append(intVal(m, "severeCount")).append(" 次");
+            int unset = intVal(m, "severityUnsetCount");
+            if (unset > 0) {
+                sb.append("、未分级 ").append(unset).append(" 次");
+            }
+            sb.append("；中重度不适 ").append(intVal(m, "moderateSevereCount")).append(" 次");
+            String topBodyPart = strVal(m, "topBodyPart");
+            if (topBodyPart != null) {
+                sb.append("；高频不适部位：").append(topBodyPart).append("（")
+                        .append(intVal(m, "topBodyPartCount")).append(" 次）");
+            }
+            sb.append("。");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> latest = (Map<String, Object>) m.get("latestDiscomfort");
+            if (latest != null) {
+                sb.append("最近一次不适：").append(valueOr(latest.get("occurTime"), "时间未记录")).append("，")
+                        .append(valueOr(latest.get("bodyPart"), "部位未记录"));
+                String sevText = strVal(latest, "severityText");
+                if (sevText != null) {
+                    sb.append("，").append(sevText);
+                }
+                if (latest.get("painScore") instanceof Number) {
+                    sb.append("，疼痛评分 ").append(((Number) latest.get("painScore")).intValue()).append("/10");
+                }
+                String symptom = strVal(latest, "symptomTypeText");
+                if (symptom != null) {
+                    sb.append("，症状：").append(symptom);
+                }
+                String desc = strVal(latest, "description");
+                if (desc != null) {
+                    sb.append("，描述：").append(truncateText(desc, 120));
+                }
+                sb.append("。");
+            }
+        }
+        sb.append("\n本周期");
+        int riskEventCount = intVal(m, "riskEventCount");
+        if (riskEventCount == 0) {
+            sb.append("未出现中/高风险事件，最高风险等级：").append(summaryRiskLevelText(strVal(m, "highestRiskLevel")))
+                    .append("（低风险预警 ").append(intVal(m, "riskLowCount")).append(" 次）");
+        } else {
+            sb.append("中/高风险事件 ").append(riskEventCount).append(" 次（高风险 ")
+                    .append(intVal(m, "riskHighCount")).append(" 次、中风险 ")
+                    .append(intVal(m, "riskMediumCount")).append(" 次），最高风险等级：")
+                    .append(summaryRiskLevelText(strVal(m, "highestRiskLevel")));
+        }
+        sb.append("。");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> latestRisk = (Map<String, Object>) m.get("latestRiskEvent");
+        if (latestRisk != null) {
+            sb.append("最近一次风险提示（").append(valueOr(latestRisk.get("riskLevelText"), "风险提示"))
+                    .append("，").append(valueOr(latestRisk.get("createdAt"), "时间未记录")).append("，")
+                    .append(valueOr(latestRisk.get("statusText"), "状态未记录")).append("）：")
+                    .append(truncateText(String.valueOf(valueOr(latestRisk.get("message"), "无说明")), 140)).append("。");
+        }
+        sb.append("风险提示按来源记录日期纳入本周期统计（预警生成时间不影响归属），已关闭预警不计入；由确定性记录规则生成，不构成医学诊断。\n\n");
+
+        sb.append("【四、与上一周期对比】\n");
+        appendComparison(sb, m);
+        sb.append("\n\n");
+
+        sb.append("【五、康复师建议】\n");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> guidances = m.get("guidances") instanceof List
+                ? (List<Map<String, Object>>) m.get("guidances") : new ArrayList<>();
+        if (guidances.isEmpty()) {
+            sb.append("本周期内暂无康复师指导建议，当前也没有生效中的康复师建议。");
+        } else {
+            int shown = Math.min(guidances.size(), 3);
+            for (int i = 0; i < shown; i++) {
+                Map<String, Object> g = guidances.get(i);
+                sb.append(i + 1).append(". 康复师：").append(valueOr(g.get("therapistName"), "康复师"));
+                String title = strVal(g, "therapistTitle");
+                if (title != null) {
+                    sb.append("（").append(title).append("）");
+                }
+                sb.append("，更新时间：").append(valueOr(g.get("updatedAt"), "时间未记录"))
+                        .append("，").append(valueOr(g.get("scopeText"), "")).append("：")
+                        .append(truncateText(String.valueOf(valueOr(g.get("content"), "")), 260));
+                if (i < shown - 1) {
+                    sb.append("\n");
+                }
+            }
+            if (guidances.size() > shown) {
+                sb.append("\n（本周期及当前有效建议共 ").append(guidances.size())
+                        .append(" 条，此处仅引用最近 ").append(shown).append(" 条，完整内容请在“我的求助”查看。）");
+            }
+        }
+        sb.append("\n\n");
+
+        sb.append("【六、下一步注意事项】\n");
+        String highest = strVal(m, "highestRiskLevel");
+        if ("high".equals(highest)) {
+            sb.append("1. 本周期存在高风险提示，建议先暂停相关训练并尽快联系康复师评估；如症状持续、加重或出现明显肿胀、无法负重等情况，请及时就医。\n");
+        } else if ("medium".equals(highest)) {
+            sb.append("1. 本周期存在中风险提示，建议适当降低训练强度与训练量，观察 24 小时变化，必要时联系康复师。\n");
+        } else {
+            sb.append("1. 本周期未出现中高风险提示，可继续保持规律记录与循序渐进训练。\n");
+        }
+        if (intVal(m, "moderateSevereCount") > 0) {
+            sb.append("2. 本周期记录到中重度不适 ").append(intVal(m, "moderateSevereCount"))
+                    .append(" 次，请优先关注不适部位变化，避免在疼痛明显时强行训练。\n");
+        }
+        Double painChange = doubleVal(m, "painChange");
+        if (painChange != null && painChange > 0) {
+            sb.append("3. 训练后疼痛平均较训练前升高 ").append(fmtNumber(painChange))
+                    .append(" 分，建议复核训练强度、时长与动作负荷。\n");
+        } else if (painChange != null && painChange < 0) {
+            sb.append("3. 训练后疼痛平均较训练前下降 ").append(fmtNumber(Math.abs(painChange)))
+                    .append(" 分，可继续观察并按康复计划循序推进。\n");
+        }
+        sb.append("4. 请继续记录运动与不适情况，保持规律作息；阶段总结仅基于系统记录统计，仅供康复参考，不构成医疗诊断或处方。");
+        return sb.toString();
+    }
+
+    private void appendComparison(StringBuilder sb, Map<String, Object> m) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> prev = m.get("previousPeriod") instanceof Map
+                ? (Map<String, Object>) m.get("previousPeriod") : null;
+        if (prev == null || !Boolean.TRUE.equals(prev.get("hasData"))) {
+            String ps = prev == null ? "" : String.valueOf(valueOr(prev.get("periodStart"), ""));
+            String pe = prev == null ? "" : String.valueOf(valueOr(prev.get("periodEnd"), ""));
+            sb.append("上一周期（").append(ps).append(" 至 ").append(pe).append("）暂无有效康复记录，暂无法对比。");
+            return;
+        }
+        sb.append("上一周期（").append(valueOr(prev.get("periodStart"), "")).append(" 至 ")
+                .append(valueOr(prev.get("periodEnd"), "")).append("）共运动 ")
+                .append(intVal(prev, "exerciseCount")).append(" 次、记录不适 ")
+                .append(intVal(prev, "discomfortCount")).append(" 次。本周期对比：");
+        List<String> parts = new ArrayList<>();
+        parts.add("运动次数 " + intVal(m, "exerciseCount") + " 次（"
+                + deltaText(intVal(m, "exerciseCount") - intVal(prev, "exerciseCount"), "次") + "）");
+        parts.add("训练天数 " + intVal(m, "trainingDays") + " 天（"
+                + deltaText(intVal(m, "trainingDays") - intVal(prev, "trainingDays"), "天") + "）");
+        parts.add("总时长 " + intVal(m, "totalDuration") + " 分钟（"
+                + deltaText(intVal(m, "totalDuration") - intVal(prev, "totalDuration"), "分钟") + "）");
+        appendOptionalDoubleComparison(parts, "平均每次时长", doubleVal(m, "avgDuration"),
+                doubleVal(prev, "avgDuration"), "分钟");
+        appendOptionalDoubleComparison(parts, "完成率", doubleVal(m, "completionRate"),
+                doubleVal(prev, "completionRate"), "个百分点");
+        appendOptionalDoubleComparison(parts, "平均训练后疼痛", doubleVal(m, "avgPainAfter"),
+                doubleVal(prev, "avgPainAfter"), "分");
+        parts.add("不适次数 " + intVal(m, "discomfortCount") + " 次（"
+                + deltaText(intVal(m, "discomfortCount") - intVal(prev, "discomfortCount"), "次") + "）");
+        parts.add("中重度不适 " + intVal(m, "moderateSevereCount") + " 次（"
+                + deltaText(intVal(m, "moderateSevereCount") - intVal(prev, "moderateSevereCount"), "次") + "）");
+        parts.add("风险事件 " + intVal(m, "riskEventCount") + " 次（"
+                + deltaText(intVal(m, "riskEventCount") - intVal(prev, "riskEventCount"), "次") + "）");
+        parts.add("最高风险等级：" + summaryRiskLevelText(strVal(m, "highestRiskLevel"))
+                + "（上一周期：" + summaryRiskLevelText(strVal(prev, "highestRiskLevel")) + "）");
+        sb.append(String.join("；", parts)).append("。");
+    }
+
+    private void appendOptionalDoubleComparison(List<String> parts, String label, Double cur, Double prev,
+                                                String unit) {
+        if (cur == null || prev == null) {
+            return;
+        }
+        double delta = round1(cur - prev);
+        String change = delta > 0 ? "较上一周期增加 " + fmtNumber(delta) + " " + unit
+                : (delta < 0 ? "较上一周期减少 " + fmtNumber(Math.abs(delta)) + " " + unit
+                : "与上一周期持平");
+        parts.add(label + " " + fmtNumber(cur) + " " + unit + "（" + change + "）");
+    }
+
+    private String buildDataBasis(LocalDate start, LocalDate end, int days, int recordCount,
+                                  int exerciseCount, int discomfortCount, int riskAlertCount,
+                                  int riskEventCount, int guidanceCount, Map<String, Object> metrics) {
+        @SuppressWarnings("unchecked")
+        Map<String, Object> prev = metrics.get("previousPeriod") instanceof Map
+                ? (Map<String, Object>) metrics.get("previousPeriod") : null;
+        boolean hasPrev = prev != null && Boolean.TRUE.equals(prev.get("hasData"));
+        String basis = "统计周期" + start + "至" + end + "（近" + days + "天）；运动记录" + exerciseCount
+                + "条、不适记录" + discomfortCount + "条（合计" + recordCount
+                + "条，已排除软删除记录）；未关闭风险预警" + riskAlertCount
+                + "条（按来源记录日期归入周期，中/高风险事件" + riskEventCount + "条）；有效康复师建议"
+                + guidanceCount + "条；" + (hasPrev ? "上一周期有记录可对比" : "上一周期无记录，暂无对比");
+        return truncateText(basis, 1000);
+    }
+
+    private String writeMetricsJson(Map<String, Object> metrics) {
+        try {
+            return JSON.writeValueAsString(metrics);
+        } catch (JsonProcessingException e) {
+            throw new BusinessException(ResultCode.SERVER_ERROR.getCode(), "阶段总结指标序列化失败");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseMetrics(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            Object parsed = JSON.readValue(json, Object.class);
+            return parsed instanceof Map ? (Map<String, Object>) parsed : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Map<String, Object> summaryMap(StageSummary s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", s.getId());
+        m.put("patientId", s.getPatientId());
+        m.put("periodDays", s.getPeriodDays() == null ? 14 : s.getPeriodDays());
+        m.put("periodStart", s.getPeriodStart());
+        m.put("periodEnd", s.getPeriodEnd());
+        m.put("content", s.getContent());
+        m.put("dataBasis", s.getDataBasis());
+        m.put("riskLevel", s.getRiskLevel());
+        m.put("riskLevelText", s.getRiskLevel() == null ? "暂无风险记录" : summaryRiskLevelText(s.getRiskLevel()));
+        m.put("metricsJson", s.getMetricsJson());
+        m.put("metrics", parseMetrics(s.getMetricsJson()));
+        m.put("recordCount", s.getRecordCount() == null ? 0 : s.getRecordCount());
+        m.put("status", s.getStatus() == null ? SUMMARY_STATUS_ACTIVE : s.getStatus());
+        m.put("expired", SUMMARY_STATUS_EXPIRED.equals(s.getStatus()));
+        m.put("expiredAt", s.getExpiredAt());
+        m.put("generatedType", s.getGeneratedType() == null ? "legacy" : s.getGeneratedType());
+        m.put("generatedTypeText", SUMMARY_GENERATED_TYPE.equals(s.getGeneratedType())
+                ? "规则统计（未使用大模型）" : "旧版总结");
+        m.put("createdAt", s.getCreatedAt());
+        m.put("updatedAt", s.getUpdatedAt() == null ? s.getCreatedAt() : s.getUpdatedAt());
+        return m;
+    }
+
+    private int normalizeSummaryPeriodDays(Integer periodDays) {
+        int days = periodDays == null ? 14 : periodDays;
+        if (!SUMMARY_PERIOD_DAYS.contains(days)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(),
+                    "仅支持生成近7天、近14天或近30天阶段总结");
+        }
+        return days;
+    }
+
+    private static String summaryRiskLevelText(String level) {
+        if (level == null || level.isBlank() || "none".equals(level)) {
+            return "无风险事件";
+        }
+        return BizConstants.riskLevelText(level);
+    }
+
+    private static int riskEventCount(Map<String, Object> metrics) {
+        return intVal(metrics, "riskEventCount");
+    }
+
+    private static String fmtDateTime(LocalDateTime value) {
+        return value == null ? null : value.format(DATETIME_FMT);
+    }
+
+    private static double round1(double value) {
+        return Math.round(value * 10.0) / 10.0;
+    }
+
+    private static String fmtNumber(Double value) {
+        if (value == null) {
+            return "—";
+        }
+        return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
+    }
+
+    private static String fmtSigned(Double value) {
+        if (value == null) {
+            return "—";
+        }
+        String text = fmtNumber(value);
+        return value > 0 ? "+" + text : text;
+    }
+
+    private static String deltaText(int delta, String unit) {
+        if (delta > 0) {
+            return "较上一周期增加 " + delta + " " + unit;
+        }
+        if (delta < 0) {
+            return "较上一周期减少 " + Math.abs(delta) + " " + unit;
+        }
+        return "与上一周期持平";
+    }
+
+    private static String truncateText(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        String v = text.trim();
+        if (v.length() <= max) {
+            return v;
+        }
+        return v.substring(0, Math.max(0, max - 1)) + "…";
+    }
+
+    private String truncateSummaryContent(String content) {
+        if (content.length() <= SUMMARY_CONTENT_MAX) {
+            return content;
+        }
+        return content.substring(0, SUMMARY_CONTENT_MAX - 1) + "…";
+    }
+
+    private static Object valueOr(Object value, String fallback) {
+        if (value == null) {
+            return fallback;
+        }
+        String text = String.valueOf(value).trim();
+        return text.isEmpty() ? fallback : text;
+    }
+
+    private static int intVal(Map<String, Object> map, String key) {
+        Object v = map == null ? null : map.get(key);
+        return v instanceof Number ? ((Number) v).intValue() : 0;
+    }
+
+    private static Double doubleVal(Map<String, Object> map, String key) {
+        Object v = map == null ? null : map.get(key);
+        return v instanceof Number ? ((Number) v).doubleValue() : null;
+    }
+
+    private static String strVal(Map<String, Object> map, String key) {
+        Object v = map == null ? null : map.get(key);
+        if (v == null) {
+            return null;
+        }
+        String text = String.valueOf(v).trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    private static long idOf(Long id) {
+        return id == null ? 0L : id;
+    }
+
+    private static int compareAlertTimeDesc(RiskAlert a, RiskAlert b) {
+        LocalDateTime ta = a.getCreatedAt();
+        LocalDateTime tb = b.getCreatedAt();
+        if (ta == null && tb == null) {
+            return Long.compare(idOf(b.getId()), idOf(a.getId()));
+        }
+        if (ta == null) {
+            return 1;
+        }
+        if (tb == null) {
+            return -1;
+        }
+        int c = tb.compareTo(ta);
+        return c != 0 ? c : Long.compare(idOf(b.getId()), idOf(a.getId()));
+    }
+
+    private static class SummaryDay {
+        private int exerciseCount;
+        private int duration;
+        private int discomfortCount;
+        private int painAfterSum;
+        private int painAfterCount;
     }
 
     public List<Map<String, Object>> guidances(Long userId) {
@@ -555,21 +1450,22 @@ public class PatientService {
         return result;
     }
 
-    private Guidance latestGuidance(Long patientId) {
-        List<HelpRequest> requests = helpRequestMapper.selectList(new LambdaQueryWrapper<HelpRequest>()
-                .eq(HelpRequest::getPatientId, patientId)
-                .ne(HelpRequest::getStatus, "rejected"));
-        Guidance latest = null;
-        for (HelpRequest r : requests) {
-            Guidance g = guidanceMapper.selectOne(new LambdaQueryWrapper<Guidance>()
-                    .eq(Guidance::getRequestId, r.getId()).last("LIMIT 1"));
-            if (g != null && (latest == null || (g.getUpdatedAt() != null && latest.getUpdatedAt() != null
-                    && g.getUpdatedAt().isAfter(latest.getUpdatedAt())))) {
-                latest = g;
-            }
-        }
-        return latest;
-    }
+    // [冗余清理 2026-12-22] 以下私有方法经全量引用核查未被调用，注释保留以便回滚；确认无用后可删除。
+    // private Guidance latestGuidance(Long patientId) {
+    // List<HelpRequest> requests = helpRequestMapper.selectList(new LambdaQueryWrapper<HelpRequest>()
+    // .eq(HelpRequest::getPatientId, patientId)
+    // .ne(HelpRequest::getStatus, "rejected"));
+    // Guidance latest = null;
+    // for (HelpRequest r : requests) {
+    // Guidance g = guidanceMapper.selectOne(new LambdaQueryWrapper<Guidance>()
+    // .eq(Guidance::getRequestId, r.getId()).last("LIMIT 1"));
+    // if (g != null && (latest == null || (g.getUpdatedAt() != null && latest.getUpdatedAt() != null
+    // && g.getUpdatedAt().isAfter(latest.getUpdatedAt())))) {
+    // latest = g;
+    // }
+    // }
+    // return latest;
+    // }
 
     // ================= 知识库（非AI问答） =================
 
@@ -668,20 +1564,21 @@ public class PatientService {
         return v.isEmpty() ? null : v;
     }
 
-    private LocalDateTime parseDateTime(String value) {
-        if (value == null) {
-            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "时间不能为空");
-        }
-        String v = value.trim();
-        try {
-            if (v.contains("T")) {
-                return LocalDateTime.parse(v);
-            }
-            return LocalDateTime.parse(v, DATETIME_FMT);
-        } catch (DateTimeParseException e) {
-            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "时间格式应为yyyy-MM-dd HH:mm:ss");
-        }
-    }
+    // [冗余清理 2026-12-22] 以下私有方法经全量引用核查未被调用，注释保留以便回滚；确认无用后可删除。
+    // private LocalDateTime parseDateTime(String value) {
+    // if (value == null) {
+    // throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "时间不能为空");
+    // }
+    // String v = value.trim();
+    // try {
+    // if (v.contains("T")) {
+    // return LocalDateTime.parse(v);
+    // }
+    // return LocalDateTime.parse(v, DATETIME_FMT);
+    // } catch (DateTimeParseException e) {
+    // throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "时间格式应为yyyy-MM-dd HH:mm:ss");
+    // }
+    // }
 
     private static String nullToEmpty(String s) {
         return s == null ? "" : s;

@@ -16,7 +16,7 @@ public class CreateRequestRequest {
     @Size(max = 1000, message = "求助描述不能超过1000字")
     private String description;
 
-    /** basic / exercise / discomfort */
+    /** basic / exercise / discomfort / ai_summary（阶段总结） */
     private List<String> authTypes;
 
     /** 模块4：一键求助关联的风险预警ID（普通求助不传） */

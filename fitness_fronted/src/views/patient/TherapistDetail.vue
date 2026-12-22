@@ -81,7 +81,7 @@
             </div>
             <div class="td-step active">
               <i>2</i>
-              <div><strong>授予数据权限</strong><p>基本资料含康复档案默认授权，运动与不适记录自选</p></div>
+              <div><strong>授予数据权限</strong><p>基本资料含康复档案默认授权，运动、不适记录与阶段总结自选</p></div>
             </div>
             <div class="td-step">
               <i>3</i>
@@ -137,6 +137,13 @@
               </div>
               <el-switch v-model="discomfortAuth" />
             </div>
+            <div class="td-auth-row">
+              <div class="td-auth-text">
+                <strong>阶段总结（可选）</strong>
+                <p>允许康复师查看您已生成的阶段总结（统计周期、指标与正文），未生成时为空</p>
+              </div>
+              <el-switch v-model="aiSummaryAuth" />
+            </div>
           </div>
 
           <button class="td-submit" :disabled="submitting" @click="submit">
@@ -173,6 +180,7 @@ const submitting = ref(false)
 const desc = ref('')
 const exerciseAuth = ref(true)
 const discomfortAuth = ref(true)
+const aiSummaryAuth = ref(true)
 
 async function load() {
   loading.value = true
@@ -198,6 +206,7 @@ async function submit() {
     const authTypes = ['basic']
     if (exerciseAuth.value) authTypes.push('exercise')
     if (discomfortAuth.value) authTypes.push('discomfort')
+    if (aiSummaryAuth.value) authTypes.push('ai_summary')
     await createHelpRequest({
       therapistId: Number(doctor.value.id),
       description: desc.value.trim(),

@@ -129,11 +129,11 @@
           <template v-else-if="summariesLoaded">
             <template v-if="latestSummary">
               <p class="task-desc">
-                最近一份周期：{{ fmtDate(latestSummary.periodStart) }} 至 {{ fmtDate(latestSummary.periodEnd) }}
+                最近一份周期：{{ fmtDate(latestSummary.periodStart) }} 至 {{ fmtDate(latestSummary.periodEnd) }}<span v-if="latestSummary.periodDays">（近 {{ latestSummary.periodDays }} 天）</span>
               </p>
               <p class="task-meta">生成于 {{ fmtDateTime(latestSummary.createdAt) }}</p>
             </template>
-            <p v-else class="task-desc">还没有阶段总结。进入阶段总结页，可按当前记录生成近 14 天总结。</p>
+            <p v-else class="task-desc">还没有阶段总结。进入阶段总结页，可选择近 7 / 14 / 30 天生成总结。</p>
           </template>
           <p v-else class="task-desc">正在读取阶段总结…</p>
           <button type="button" class="task-link" @click="go('/patient/summary')">查看阶段总结 →</button>

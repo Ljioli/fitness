@@ -13,9 +13,10 @@ export const getTherapistPatientData = id => request.get(`/therapist/requests/${
 export const saveTherapistGuidance = (id, content) => request.put(`/therapist/requests/${id}/guidance`, { content })
 
 // ---------- 风险提醒（模块4） ----------
-export const getTherapistRiskAlerts = status =>
-  request.get('/therapist/risk-alerts', { params: status ? { status } : {} })
-export const getTherapistRiskPatients = () => request.get('/therapist/risk-patients')
+// [冗余清理 2026-12-22] 前端无调用（工作台风险走 /therapist/home 的 riskList），已注释保留：
+// export const getTherapistRiskAlerts = status =>
+//   request.get('/therapist/risk-alerts', { params: status ? { status } : {} })
+// export const getTherapistRiskPatients = () => request.get('/therapist/risk-patients')
 export const getPatientRiskHistory = patientId =>
   request.get(`/therapist/patients/${patientId}/risk-history`)
 

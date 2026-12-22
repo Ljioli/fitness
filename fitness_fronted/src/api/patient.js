@@ -14,7 +14,8 @@ export const getTherapistSpecialties = () => request.get('/patient/therapists/sp
 export const getTherapistDetail = id => request.get(`/patient/therapists/${id}`)
 
 // ---------- 风险提示（模块4） ----------
-export const getPatientRiskAlerts = () => request.get('/patient/risk-alerts')
+// [冗余清理 2026-12-22] 前端无调用（首页风险走 /patient/home 的 riskAlerts），已注释保留：
+// export const getPatientRiskAlerts = () => request.get('/patient/risk-alerts')
 export const getRiskHelpDraft = id => request.get(`/patient/risk-alerts/${id}/help-draft`)
 
 // ---------- 求助申请 ----------
@@ -26,19 +27,23 @@ export const withdrawHelpRequest = id => request.delete(`/patient/requests/${id}
 export const getPatientRecords = params => request.get('/patient/records', { params })
 export const getPatientRecordOptions = () => request.get('/patient/records/options')
 export const submitCheckin = data => request.post('/patient/records/checkin', data)
-export const addExerciseRecord = data => request.post('/patient/records/exercise', data)
+// [冗余清理 2026-12-22] 前端无调用（记录页只用今日打卡/单独不适），已注释保留：
+// export const addExerciseRecord = data => request.post('/patient/records/exercise', data)
 export const addDiscomfortRecord = data => request.post('/patient/records/discomfort', data)
 export const updateExerciseRecord = (id, data) => request.put(`/patient/records/exercise/${id}`, data)
 export const updateDiscomfortRecord = (id, data) => request.put(`/patient/records/discomfort/${id}`, data)
 export const deleteExerciseRecord = id => request.delete(`/patient/records/exercise/${id}`)
 export const deleteDiscomfortRecord = id => request.delete(`/patient/records/discomfort/${id}`)
 
-// ---------- 阶段总结 ----------
-export const getPatientSummaries = () => request.get('/patient/summaries')
-export const generatePatientSummary = () => request.post('/patient/summaries/generate')
+// ---------- 阶段总结（模块5） ----------
+export const getPatientSummaries = params => request.get('/patient/summaries', { params })
+export const getPatientSummaryDetail = id => request.get(`/patient/summaries/${id}`)
+export const generatePatientSummary = periodDays =>
+  request.post('/patient/summaries/generate', { periodDays })
 
 // ---------- 康复师指导建议 ----------
-export const getPatientGuidances = () => request.get('/patient/guidances')
+// [冗余清理 2026-12-22] 前端无调用（模块5总结已内嵌指导建议），已注释保留：
+// export const getPatientGuidances = () => request.get('/patient/guidances')
 
 // ---------- 康复知识库 ----------
 export const getKnowledgeList = params => request.get('/patient/knowledge', { params })

@@ -33,4 +33,5 @@ export const deleteAdminKnowledge = id => request.delete(`/admin/knowledge/${id}
 export const getAdminAiOps = () => request.get('/admin/aiops')
 
 // ---------- 操作日志 ----------
-export const getAdminLogs = () => request.get('/admin/logs')
+// [冗余清理 2026-12-22] 前端无调用（管理员端暂无日志页），已注释保留：
+// export const getAdminLogs = () => request.get('/admin/logs')

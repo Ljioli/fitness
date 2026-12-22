@@ -74,12 +74,12 @@ ul, li { list-style: none; }
 }
 .page-title::before { content: ''; display: inline-block; width: 3px; height: 16px; background: var(--el-color-primary); }
 .page-card { background: var(--white); border: 1px solid var(--line); padding: 16px 18px; }
-.stat-card { background: var(--white); border: 1px solid var(--line); padding: 18px 12px; text-align: center; }
-.stat-number { font-size: 28px; font-weight: 600; color: var(--el-color-primary); line-height: 1.2; }
-.stat-label { font-size: 13px; color: var(--text-2); margin-top: 6px; }
+/* [冗余清理 2026-12-22] 全量扫描无模板引用，已注释：.stat-card { background: var(--white); border: 1px solid var(--line); padding: 18px 12px; text-align: center; } */
+/* [冗余清理 2026-12-22] 全量扫描无模板引用，已注释：.stat-number { font-size: 28px; font-weight: 600; color: var(--el-color-primary); line-height: 1.2; } */
+/* [冗余清理 2026-12-22] 全量扫描无模板引用，已注释：.stat-label { font-size: 13px; color: var(--text-2); margin-top: 6px; } */
 .toolbar { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; align-items: center; }
 .demo-tip { color: var(--text-3); font-size: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--line); line-height: 1.6; }
-.text-muted { color: var(--text-2); }
+/* [冗余清理 2026-12-22] 全量扫描无模板引用，已注释：.text-muted { color: var(--text-2); } */
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- 工作台布局公共样式（康复师端 / 管理员端共用） ---------- */

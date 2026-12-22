@@ -23,7 +23,7 @@ public final class BizConstants {
             "basic", "基本资料（含康复档案）",
             "exercise", "运动记录",
             "discomfort", "不适记录",
-            "ai_summary", "AI阶段总结"
+            "ai_summary", "阶段总结"
     );
 
     public static final Map<String, String> SEVERITY_TEXT = Map.of(

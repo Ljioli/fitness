@@ -100,6 +100,13 @@
               <p>允许康复师查阅不适部位、程度、疼痛评分与描述，用于评估本次风险</p>
             </div>
           </label>
+          <label class="rh-auth-row rh-auth-check">
+            <el-checkbox v-model="aiSummaryAuth" :disabled="submitting" />
+            <div class="rh-auth-text">
+              <strong>阶段总结（可选）</strong>
+              <p>允许康复师查看您已生成的阶段总结（统计周期、指标与正文），未生成时为空</p>
+            </div>
+          </label>
           <label class="rh-confirm">
             <el-checkbox v-model="confirmed" :disabled="submitting" />
             <span>我已确认以上授权范围，同意将本次风险原因、建议与最近记录信息一并提交给所选康复师</span>
@@ -141,6 +148,7 @@ const therapistId = ref(null)
 const description = ref('')
 const exerciseAuth = ref(true)
 const discomfortAuth = ref(true)
+const aiSummaryAuth = ref(true)
 const confirmed = ref(false)
 const submitting = ref(false)
 
@@ -187,6 +195,7 @@ watch(() => [props.modelValue, props.alertId], ([open, id]) => {
   if (!open || !id) return
   exerciseAuth.value = true
   discomfortAuth.value = true
+  aiSummaryAuth.value = true
   confirmed.value = false
   submitting.value = false
   therapistId.value = null
@@ -204,6 +213,7 @@ async function submit() {
   const authTypes = ['basic']
   if (exerciseAuth.value) authTypes.push('exercise')
   if (discomfortAuth.value) authTypes.push('discomfort')
+  if (aiSummaryAuth.value) authTypes.push('ai_summary')
   submitting.value = true
   try {
     await createHelpRequest({
