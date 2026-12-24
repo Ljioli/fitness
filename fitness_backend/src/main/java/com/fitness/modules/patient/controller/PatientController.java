@@ -207,11 +207,20 @@ public class PatientController {
         return Result.ok(patientService.guidances(jwtUtil.getCurrentUserId()));
     }
 
-    // ---------- 康复知识库 ----------
+    // ---------- 康复知识库（模块7：内容与元数据） ----------
     @GetMapping("/knowledge")
     public Result<List<Map<String, Object>>> knowledge(@RequestParam(required = false) String keyword,
-                                                       @RequestParam(required = false) String category) {
-        return Result.ok(patientService.knowledgeList(keyword, category));
+                                                       @RequestParam(required = false) String bodyPart,
+                                                       @RequestParam(required = false) String rehabStage,
+                                                       @RequestParam(required = false) String category,
+                                                       @RequestParam(required = false) Boolean recommendedOnly) {
+        return Result.ok(patientService.knowledgeList(jwtUtil.getCurrentUserId(), keyword, bodyPart,
+                rehabStage, category, recommendedOnly));
+    }
+
+    @GetMapping("/knowledge/filters")
+    public Result<Map<String, Object>> knowledgeFilters() {
+        return Result.ok(patientService.knowledgeFilters());
     }
 
     @GetMapping("/knowledge/categories")
@@ -221,6 +230,6 @@ public class PatientController {
 
     @GetMapping("/knowledge/{id}")
     public Result<Map<String, Object>> knowledgeDetail(@PathVariable Long id) {
-        return Result.ok(patientService.knowledgeDetail(id));
+        return Result.ok(patientService.knowledgeDetail(jwtUtil.getCurrentUserId(), id));
     }
 }

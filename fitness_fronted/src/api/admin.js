@@ -22,11 +22,14 @@ export const rejectAdminAudit = (id, remark) => request.post(`/admin/audits/${id
 export const getAdminRequests = status =>
   request.get('/admin/requests', { params: status ? { status } : {} })
 
-// ---------- 知识管理 ----------
+// ---------- 知识管理（模块7：正文与元数据） ----------
 export const getAdminKnowledge = params => request.get('/admin/knowledge', { params })
+export const getAdminKnowledgeOptions = () => request.get('/admin/knowledge/options')
 export const getAdminKnowledgeCategories = () => request.get('/admin/knowledge/categories')
 export const createAdminKnowledge = data => request.post('/admin/knowledge', data)
 export const updateAdminKnowledge = (id, data) => request.put(`/admin/knowledge/${id}`, data)
+export const setAdminKnowledgeEnabled = (id, enabled) =>
+  request.put(`/admin/knowledge/${id}/enabled`, { enabled })
 export const deleteAdminKnowledge = id => request.delete(`/admin/knowledge/${id}`)
 
 // ---------- AI 服务（占位） ----------

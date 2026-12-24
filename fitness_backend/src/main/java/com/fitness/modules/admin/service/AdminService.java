@@ -3,6 +3,7 @@ package com.fitness.modules.admin.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fitness.common.BizConstants;
+import com.fitness.common.KnowledgeSupport;
 import com.fitness.common.BusinessException;
 import com.fitness.common.ResultCode;
 import com.fitness.entity.Authorization;
@@ -387,23 +388,48 @@ public class AdminService {
                 .map(Dict::getDictName).collect(Collectors.toList());
     }
 
+    public Map<String, Object> knowledgeOptions() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("categories", knowledgeCategories());
+        m.put("bodyPartOptions", dictOptions("injury_part"));
+        m.put("rehabStageOptions", dictOptions("rehab_stage"));
+        m.put("processStatusOptions", KnowledgeSupport.processStatusOptions());
+        return m;
+    }
+
     public List<Map<String, Object>> knowledgeList(String keyword, String category) {
+        return knowledgeList(keyword, category, null, null, null);
+    }
+
+    public List<Map<String, Object>> knowledgeList(String keyword, String category,
+                                                   String bodyPart, String rehabStage, String processStatus) {
         LambdaQueryWrapper<KnowledgeDoc> qw = new LambdaQueryWrapper<KnowledgeDoc>()
                 .orderByDesc(KnowledgeDoc::getUpdatedAt)
                 .orderByDesc(KnowledgeDoc::getId);
-        if (category != null && !category.isBlank() && !"全部".equals(category) && !"all".equals(category)) {
-            qw.eq(KnowledgeDoc::getCategory, category);
+        String cat = normalizeFilter(category);
+        if (cat != null) {
+            qw.eq(KnowledgeDoc::getCategory, cat);
+        }
+        String part = normalizeFilter(bodyPart);
+        if (part != null) {
+            qw.eq(KnowledgeDoc::getBodyPart, part);
+        }
+        String stage = normalizeFilter(rehabStage);
+        if (stage != null) {
+            qw.eq(KnowledgeDoc::getRehabStage, stage);
+        }
+        String status = normalizeFilter(processStatus);
+        if (status != null) {
+            qw.eq(KnowledgeDoc::getProcessStatus, status);
         }
         List<KnowledgeDoc> docs = knowledgeDocMapper.selectList(qw);
-        String kw = keyword == null ? "" : keyword.trim().toLowerCase();
         List<Map<String, Object>> result = new ArrayList<>();
+        if (docs == null) {
+            return result;
+        }
         for (KnowledgeDoc d : docs) {
-            if (!kw.isEmpty()) {
-                String hay = ((d.getTitle() == null ? "" : d.getTitle()) + " "
-                        + (d.getDescription() == null ? "" : d.getDescription())).toLowerCase();
-                if (!hay.contains(kw)) {
-                    continue;
-                }
+            if (!KnowledgeSupport.matchesKeyword(d, keyword)) {
+                continue;
             }
             result.add(knowledgeMap(d));
         }
@@ -412,18 +438,11 @@ public class AdminService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createKnowledge(Long operatorId, KnowledgeRequest req) {
-        String category = req.getCategory().trim();
-        checkKnowledgeCategory(category);
         KnowledgeDoc doc = new KnowledgeDoc();
-        doc.setTitle(req.getTitle().trim());
-        doc.setCategory(category);
-        doc.setDescription(req.getDescription());
-        doc.setFileUrl(req.getFileUrl());
-        doc.setProcessStatus("pending");
-        doc.setEnabled(req.getEnabled() == null ? 1 : (req.getEnabled() == 1 ? 1 : 0));
-        doc.setUpdatedAt(LocalDateTime.now());
+        applyKnowledgeRequest(doc, req, true);
         knowledgeDocMapper.insert(doc);
-        log(operatorId, "上传知识文档", "文档《" + doc.getTitle() + "》（分类：" + category + "）");
+        log(operatorId, "新增知识文档", "文档《" + doc.getTitle() + "》（分类：" + doc.getCategory()
+                + "，处理状态：" + doc.getProcessStatus() + "）");
         return knowledgeMap(knowledgeDocMapper.selectById(doc.getId()));
     }
 
@@ -433,18 +452,34 @@ public class AdminService {
         if (doc == null) {
             throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "知识文档不存在");
         }
-        String category = req.getCategory().trim();
-        checkKnowledgeCategory(category);
-        doc.setTitle(req.getTitle().trim());
-        doc.setCategory(category);
-        doc.setDescription(req.getDescription());
-        doc.setFileUrl(req.getFileUrl());
-        if (req.getEnabled() != null) {
-            doc.setEnabled(req.getEnabled() == 1 ? 1 : 0);
+        applyKnowledgeRequest(doc, req, false);
+        knowledgeDocMapper.updateById(doc);
+        log(operatorId, "编辑知识文档", "文档《" + doc.getTitle() + "》（处理状态："
+                + doc.getProcessStatus() + "，启用：" + doc.getEnabled() + "）");
+        return knowledgeMap(knowledgeDocMapper.selectById(id));
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> setKnowledgeEnabled(Long operatorId, Long id, Integer enabled) {
+        if (enabled == null || (enabled != 0 && enabled != 1)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "启用状态只能为 0 或 1");
         }
+        KnowledgeDoc doc = knowledgeDocMapper.selectById(id);
+        if (doc == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "知识文档不存在");
+        }
+        if (Integer.valueOf(enabled).equals(doc.getEnabled())) {
+            throw new BusinessException(ResultCode.CONFLICT.getCode(),
+                    enabled == 1 ? "知识文档已是启用状态" : "知识文档已是停用状态");
+        }
+        if (enabled == 1 && !canEnable(doc.getProcessStatus(), doc.getContent())) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(),
+                    "仅处理状态为 success 且正文非空的知识文档可以启用");
+        }
+        doc.setEnabled(enabled);
         doc.setUpdatedAt(LocalDateTime.now());
         knowledgeDocMapper.updateById(doc);
-        log(operatorId, "编辑知识文档", "文档《" + doc.getTitle() + "》");
+        log(operatorId, enabled == 1 ? "启用知识文档" : "停用知识文档", "文档《" + doc.getTitle() + "》");
         return knowledgeMap(knowledgeDocMapper.selectById(id));
     }
 
@@ -456,7 +491,7 @@ public class AdminService {
         }
         knowledgeChunkMapper.delete(new LambdaQueryWrapper<KnowledgeChunk>().eq(KnowledgeChunk::getDocId, id));
         knowledgeDocMapper.deleteById(id);
-        log(operatorId, "删除知识文档", "文档《" + doc.getTitle() + "》");
+        log(operatorId, "删除知识文档", "文档《" + doc.getTitle() + "》（关联知识片段一并删除）");
     }
 
     /** AI 服务管理页：当前仅返回本地文档处理队列，不调用外部 AI 服务 */
@@ -469,12 +504,15 @@ public class AdminService {
                     m.put("title", d.getTitle());
                     m.put("category", d.getCategory());
                     m.put("processStatus", d.getProcessStatus());
+                    m.put("processStatusText", KnowledgeSupport.processStatusText(d.getProcessStatus()));
+                    m.put("failureReason", d.getFailureReason());
+                    m.put("enabled", d.getEnabled());
                     m.put("updatedAt", d.getUpdatedAt());
                     return m;
                 }).collect(Collectors.toList());
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("aiEnabled", false);
-        m.put("message", "AI 服务尚未接入，以下为知识文档处理队列");
+        m.put("message", "AI 服务尚未接入，以下为知识文档处理队列（仅管理员可见）");
         m.put("docs", docs);
         return m;
     }
@@ -537,14 +575,168 @@ public class AdminService {
         m.put("id", d.getId());
         m.put("title", d.getTitle());
         m.put("category", d.getCategory());
+        m.put("bodyPart", d.getBodyPart());
+        m.put("bodyPartText", dictName("injury_part", d.getBodyPart()));
+        m.put("injuryType", d.getInjuryType());
+        m.put("rehabStage", d.getRehabStage());
+        m.put("rehabStageText", dictName("rehab_stage", d.getRehabStage()));
+        m.put("tags", KnowledgeSupport.splitTags(d.getTags()));
         m.put("description", d.getDescription());
+        m.put("content", d.getContent());
+        m.put("source", d.getSource());
+        m.put("contraindications", d.getContraindications());
         m.put("fileUrl", d.getFileUrl());
         m.put("processStatus", d.getProcessStatus());
+        m.put("processStatusText", KnowledgeSupport.processStatusText(d.getProcessStatus()));
         m.put("status", d.getProcessStatus());
+        m.put("failureReason", d.getFailureReason());
         m.put("enabled", d.getEnabled());
         m.put("createdAt", d.getCreatedAt());
         m.put("updatedAt", d.getUpdatedAt());
         return m;
+    }
+
+    /** 填充并校验知识文档内容与元数据（新增/编辑共用） */
+    private void applyKnowledgeRequest(KnowledgeDoc doc, KnowledgeRequest req, boolean creating) {
+        String title = limitText(req.getTitle(), 200, "标题");
+        if (title == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "文档标题不能为空");
+        }
+        String category = limitText(req.getCategory(), 50, "分类");
+        if (category == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "请选择知识分类");
+        }
+        checkKnowledgeCategory(category);
+
+        String bodyPart = limitText(req.getBodyPart(), 50, "适用部位编码");
+        if (bodyPart != null) {
+            checkDictCode("injury_part", bodyPart, "适用部位不在可选范围内，请重新选择");
+        }
+        String rehabStage = limitText(req.getRehabStage(), 30, "康复阶段编码");
+        if (rehabStage != null) {
+            checkDictCode("rehab_stage", rehabStage, "康复阶段不在可选范围内，请重新选择");
+        }
+        String injuryType = limitText(req.getInjuryType(), 100, "损伤类型");
+        String tags = limitText(KnowledgeSupport.normalizeTags(req.getTags()), 500, "标签");
+        String description = limitText(req.getDescription(), 500, "文档描述");
+        String content = limitText(req.getContent(), 100000, "正文");
+        String source = limitText(req.getSource(), 200, "来源");
+        String contraindications = limitText(req.getContraindications(), 1000, "禁忌与注意事项");
+        String fileUrl = limitText(req.getFileUrl(), 255, "文件地址");
+
+        String status;
+        if (req.getProcessStatus() == null) {
+            status = creating ? KnowledgeSupport.STATUS_PENDING : doc.getProcessStatus();
+        } else {
+            status = KnowledgeSupport.trimToNull(req.getProcessStatus());
+            if (status == null) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "处理状态不能为空");
+            }
+            status = status.toLowerCase(java.util.Locale.ROOT);
+        }
+        if (!KnowledgeSupport.isValidProcessStatus(status)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(),
+                    "处理状态仅支持 pending、processing、success、failed");
+        }
+        if (KnowledgeSupport.STATUS_SUCCESS.equals(status) && content == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(),
+                    "处理状态为 success 时必须填写知识正文");
+        }
+
+        Integer enabled = req.getEnabled();
+        if (enabled == null) {
+            enabled = creating ? 0 : doc.getEnabled();
+        }
+        if (enabled == null) {
+            enabled = 0;
+        }
+        if (enabled != 0 && enabled != 1) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "启用状态只能为 0 或 1");
+        }
+        if (enabled == 1 && !canEnable(status, content)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(),
+                    "仅处理状态为 success 且正文非空的知识文档可以启用");
+        }
+        String failureReason = KnowledgeSupport.STATUS_FAILED.equals(status)
+                ? limitText(req.getFailureReason(), 500, "失败原因") : null;
+
+        doc.setTitle(title);
+        doc.setCategory(category);
+        doc.setBodyPart(bodyPart);
+        doc.setInjuryType(injuryType);
+        doc.setRehabStage(rehabStage);
+        doc.setTags(tags);
+        doc.setDescription(description);
+        doc.setContent(content);
+        doc.setSource(source);
+        doc.setContraindications(contraindications);
+        doc.setFileUrl(fileUrl);
+        doc.setProcessStatus(status);
+        doc.setFailureReason(failureReason);
+        doc.setEnabled(enabled);
+        doc.setUpdatedAt(LocalDateTime.now());
+    }
+
+    private boolean canEnable(String processStatus, String content) {
+        return KnowledgeSupport.STATUS_SUCCESS.equals(processStatus)
+                && KnowledgeSupport.trimToNull(content) != null;
+    }
+
+    private List<Map<String, String>> dictOptions(String dictType) {
+        List<Map<String, String>> list = new ArrayList<>();
+        List<Dict> dicts = dictMapper.selectList(new LambdaQueryWrapper<Dict>()
+                .eq(Dict::getDictType, dictType)
+                .eq(Dict::getEnabled, 1)
+                .orderByAsc(Dict::getSort)
+                .orderByAsc(Dict::getId));
+        if (dicts == null) {
+            return list;
+        }
+        for (Dict d : dicts) {
+            Map<String, String> item = new LinkedHashMap<>();
+            item.put("code", d.getDictCode());
+            item.put("name", d.getDictName());
+            list.add(item);
+        }
+        return list;
+    }
+
+    private String dictName(String dictType, String code) {
+        String value = KnowledgeSupport.trimToNull(code);
+        if (value == null) {
+            return null;
+        }
+        Dict d = dictMapper.selectOne(new LambdaQueryWrapper<Dict>()
+                .eq(Dict::getDictType, dictType)
+                .eq(Dict::getDictCode, value)
+                .last("LIMIT 1"));
+        return d == null ? value : d.getDictName();
+    }
+
+    private void checkDictCode(String dictType, String code, String message) {
+        Long c = dictMapper.selectCount(new LambdaQueryWrapper<Dict>()
+                .eq(Dict::getDictType, dictType)
+                .eq(Dict::getDictCode, code)
+                .eq(Dict::getEnabled, 1));
+        if (c == null || c == 0) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), message);
+        }
+    }
+
+    private static String normalizeFilter(String value) {
+        String v = KnowledgeSupport.trimToNull(value);
+        if (v == null || "全部".equals(v) || "all".equalsIgnoreCase(v)) {
+            return null;
+        }
+        return v;
+    }
+
+    private static String limitText(String value, int maxLength, String label) {
+        String v = KnowledgeSupport.trimToNull(value);
+        if (v != null && v.length() > maxLength) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), label + "不能超过" + maxLength + "字");
+        }
+        return v;
     }
 
     private void checkSpecialty(String specialty) {

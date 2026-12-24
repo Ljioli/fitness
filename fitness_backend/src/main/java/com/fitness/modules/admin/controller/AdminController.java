@@ -3,6 +3,7 @@ package com.fitness.modules.admin.controller;
 import com.fitness.common.Result;
 import com.fitness.modules.admin.dto.AuditRequest;
 import com.fitness.modules.admin.dto.CreateTherapistRequest;
+import com.fitness.modules.admin.dto.KnowledgeEnabledRequest;
 import com.fitness.modules.admin.dto.KnowledgeRequest;
 import com.fitness.modules.admin.dto.ResetPasswordRequest;
 import com.fitness.modules.admin.dto.UserStatusRequest;
@@ -99,21 +100,36 @@ public class AdminController {
         return Result.ok(adminService.knowledgeCategories());
     }
 
+    @GetMapping("/knowledge/options")
+    public Result<Map<String, Object>> knowledgeOptions() {
+        return Result.ok(adminService.knowledgeOptions());
+    }
+
     @GetMapping("/knowledge")
     public Result<List<Map<String, Object>>> knowledge(@RequestParam(required = false) String keyword,
-                                                       @RequestParam(required = false) String category) {
-        return Result.ok(adminService.knowledgeList(keyword, category));
+                                                       @RequestParam(required = false) String category,
+                                                       @RequestParam(required = false) String bodyPart,
+                                                       @RequestParam(required = false) String rehabStage,
+                                                       @RequestParam(required = false) String processStatus) {
+        return Result.ok(adminService.knowledgeList(keyword, category, bodyPart, rehabStage, processStatus));
     }
 
     @PostMapping("/knowledge")
     public Result<Map<String, Object>> createKnowledge(@Valid @RequestBody KnowledgeRequest request) {
-        return Result.ok(adminService.createKnowledge(jwtUtil.getCurrentUserId(), request), "知识文档已上传");
+        return Result.ok(adminService.createKnowledge(jwtUtil.getCurrentUserId(), request), "知识文档已新增");
     }
 
     @PutMapping("/knowledge/{id}")
     public Result<Map<String, Object>> updateKnowledge(@PathVariable Long id,
                                                        @Valid @RequestBody KnowledgeRequest request) {
         return Result.ok(adminService.updateKnowledge(jwtUtil.getCurrentUserId(), id, request), "知识文档已更新");
+    }
+
+    @PutMapping("/knowledge/{id}/enabled")
+    public Result<Map<String, Object>> setKnowledgeEnabled(@PathVariable Long id,
+                                                           @Valid @RequestBody KnowledgeEnabledRequest request) {
+        Map<String, Object> data = adminService.setKnowledgeEnabled(jwtUtil.getCurrentUserId(), id, request.getEnabled());
+        return Result.ok(data, request.getEnabled() == 1 ? "知识文档已启用" : "知识文档已停用，患者端将立即不可见");
     }
 
     @DeleteMapping("/knowledge/{id}")

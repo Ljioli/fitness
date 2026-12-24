@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fitness.common.BizConstants;
+import com.fitness.common.KnowledgeSupport;
 import com.fitness.common.BusinessException;
 import com.fitness.common.ResultCode;
 import com.fitness.entity.Authorization;
@@ -245,7 +246,8 @@ public class PatientService {
         stats.put("highRiskAlerts", highRiskCount);
 
         List<Map<String, Object>> therapists = therapists(null, null);
-        List<Map<String, Object>> knowledge = knowledgeList(null, null);
+        // 模块7：首页知识按患者康复档案排序并附带推荐依据
+        List<Map<String, Object>> knowledge = knowledgeList(patient, null, null, null, null, null);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("stats", stats);
@@ -1897,47 +1899,145 @@ public class PatientService {
     // return latest;
     // }
 
-    // ================= 知识库（非AI问答） =================
+    // ================= 知识库（模块7：内容与元数据，非AI问答） =================
+    // 患者端只返回 enabled=1 且 process_status='success' 且正文非空的知识；
+    // 响应字段采用白名单，不暴露处理状态、失败原因等内部字段。
 
-    public List<Map<String, Object>> knowledgeList(String keyword, String category) {
+    public List<Map<String, Object>> knowledgeList(Long userId, String keyword, String bodyPart,
+                                                   String rehabStage, String category, Boolean recommendedOnly) {
+        Patient patient = requirePatient(userId);
+        return knowledgeList(patient, keyword, bodyPart, rehabStage, category, recommendedOnly);
+    }
+
+    private List<Map<String, Object>> knowledgeList(Patient patient, String keyword, String bodyPart,
+                                                    String rehabStage, String category, Boolean recommendedOnly) {
         List<KnowledgeDoc> docs = knowledgeDocMapper.selectList(new LambdaQueryWrapper<KnowledgeDoc>()
                 .eq(KnowledgeDoc::getEnabled, 1)
+                .eq(KnowledgeDoc::getProcessStatus, KnowledgeSupport.STATUS_SUCCESS)
                 .orderByDesc(KnowledgeDoc::getUpdatedAt)
                 .orderByDesc(KnowledgeDoc::getId));
-        String kw = keyword == null ? "" : keyword.trim().toLowerCase();
-        List<Map<String, Object>> result = new ArrayList<>();
+        List<KnowledgeView> views = new ArrayList<>();
+        if (docs == null) {
+            return new ArrayList<>();
+        }
+        String cat = normalizeKnowledgeFilter(category);
+        String part = normalizeKnowledgeFilter(bodyPart);
+        String stage = normalizeKnowledgeFilter(rehabStage);
+        boolean onlyRecommended = Boolean.TRUE.equals(recommendedOnly);
         for (KnowledgeDoc d : docs) {
-            if (category != null && !category.isBlank() && !category.equals(d.getCategory())) {
+            if (!KnowledgeSupport.isReadable(d)) {
                 continue;
             }
-            if (!kw.isEmpty()) {
-                String haystack = (nullToEmpty(d.getTitle()) + " " + nullToEmpty(d.getDescription())).toLowerCase();
-                if (!haystack.contains(kw)) {
-                    continue;
-                }
+            if (cat != null && !cat.equals(d.getCategory())) {
+                continue;
             }
-            result.add(knowledgeMap(d));
+            if (part != null && !part.equals(d.getBodyPart())) {
+                continue;
+            }
+            if (stage != null && !stage.equals(d.getRehabStage())) {
+                continue;
+            }
+            if (!KnowledgeSupport.matchesKeyword(d, keyword)) {
+                continue;
+            }
+            KnowledgeSupport.Recommendation rec = recommendFor(d, patient);
+            if (onlyRecommended && !rec.recommended()) {
+                continue;
+            }
+            views.add(new KnowledgeView(d, rec));
+        }
+        views.sort((a, b) -> {
+            int c = Integer.compare(b.rec().score(), a.rec().score());
+            if (c != 0) {
+                return c;
+            }
+            LocalDateTime ta = a.doc().getUpdatedAt();
+            LocalDateTime tb = b.doc().getUpdatedAt();
+            if (ta != null && tb != null) {
+                c = tb.compareTo(ta);
+                if (c != 0) {
+                    return c;
+                }
+            } else if (ta != null) {
+                return -1;
+            } else if (tb != null) {
+                return 1;
+            }
+            Long ia = a.doc().getId();
+            Long ib = b.doc().getId();
+            if (ia != null && ib != null) {
+                return Long.compare(ib, ia);
+            }
+            return 0;
+        });
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (KnowledgeView v : views) {
+            result.add(knowledgeMap(v.doc(), v.rec(), false));
         }
         return result;
     }
 
-    public Map<String, Object> knowledgeDetail(Long id) {
+    public Map<String, Object> knowledgeDetail(Long userId, Long id) {
+        Patient patient = requirePatient(userId);
         KnowledgeDoc doc = knowledgeDocMapper.selectById(id);
-        if (doc == null || doc.getEnabled() == null || doc.getEnabled() != 1) {
+        if (!KnowledgeSupport.isReadable(doc)) {
             throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "知识文档不存在或已下架");
         }
-        return knowledgeMap(doc);
+        return knowledgeMap(doc, recommendFor(doc, patient), true);
     }
 
-    private Map<String, Object> knowledgeMap(KnowledgeDoc d) {
+    public Map<String, Object> knowledgeFilters() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("categories", categories());
+        m.put("bodyPartOptions", rehabProfileSupport.optionList(RehabProfileSupport.DICT_INJURY_PART));
+        m.put("rehabStageOptions", rehabProfileSupport.optionList(RehabProfileSupport.DICT_REHAB_STAGE));
+        return m;
+    }
+
+    private KnowledgeSupport.Recommendation recommendFor(KnowledgeDoc doc, Patient patient) {
+        String injuryPart = patient == null ? null : patient.getInjuryPart();
+        String injuryType = patient == null ? null : patient.getInjuryType();
+        String rehabStage = patient == null ? null : patient.getRehabStage();
+        String partName = rehabProfileSupport.dictName(RehabProfileSupport.DICT_INJURY_PART, injuryPart);
+        String stageName = rehabProfileSupport.dictName(RehabProfileSupport.DICT_REHAB_STAGE, rehabStage);
+        return KnowledgeSupport.recommend(doc, injuryPart, partName, injuryType, rehabStage, stageName);
+    }
+
+    private Map<String, Object> knowledgeMap(KnowledgeDoc d, KnowledgeSupport.Recommendation rec, boolean detail) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", d.getId());
         m.put("title", d.getTitle());
         m.put("category", d.getCategory());
         m.put("description", d.getDescription());
-        m.put("processStatus", d.getProcessStatus());
+        m.put("bodyPart", d.getBodyPart());
+        m.put("bodyPartText", rehabProfileSupport.dictName(RehabProfileSupport.DICT_INJURY_PART, d.getBodyPart()));
+        m.put("injuryType", d.getInjuryType());
+        m.put("rehabStage", d.getRehabStage());
+        m.put("rehabStageText", rehabProfileSupport.dictName(RehabProfileSupport.DICT_REHAB_STAGE, d.getRehabStage()));
+        m.put("tags", KnowledgeSupport.splitTags(d.getTags()));
+        m.put("source", d.getSource());
+        m.put("contraindications", d.getContraindications());
+        if (detail) {
+            m.put("content", d.getContent());
+        }
         m.put("updatedAt", d.getUpdatedAt());
+        m.put("recommended", rec.recommended());
+        m.put("recommendScore", rec.score());
+        m.put("recommendReasons", rec.reasons());
+        m.put("recommendLabel", rec.label());
+        m.put("recommendReason", rec.reasonText());
         return m;
+    }
+
+    private static String normalizeKnowledgeFilter(String value) {
+        String v = KnowledgeSupport.trimToNull(value);
+        if (v == null || "全部".equals(v) || "all".equalsIgnoreCase(v)) {
+            return null;
+        }
+        return v;
+    }
+
+    private record KnowledgeView(KnowledgeDoc doc, KnowledgeSupport.Recommendation rec) {
     }
 
     public List<String> categories() {

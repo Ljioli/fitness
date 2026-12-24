@@ -48,8 +48,9 @@ export const generatePatientSummary = periodDays =>
 // [冗余清理 2026-12-22] 前端无调用（模块5总结已内嵌指导建议），已注释保留：
 // export const getPatientGuidances = () => request.get('/patient/guidances')
 
-// ---------- 康复知识库 ----------
+// ---------- 康复知识库（模块7：内容与元数据） ----------
 export const getKnowledgeList = params => request.get('/patient/knowledge', { params })
+export const getKnowledgeFilters = () => request.get('/patient/knowledge/filters')
 export const getKnowledgeCategories = () => request.get('/patient/knowledge/categories')
 export const getKnowledgeDetail = id => request.get(`/patient/knowledge/${id}`)
 

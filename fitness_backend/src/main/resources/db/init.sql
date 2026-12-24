@@ -301,17 +301,30 @@ CREATE TABLE t_stage_summary (
 -- ---------- 4.15 知识文档表 ----------
 DROP TABLE IF EXISTS t_knowledge_doc;
 CREATE TABLE t_knowledge_doc (
-  id             BIGINT      NOT NULL AUTO_INCREMENT COMMENT '文档ID',
-  title          VARCHAR(200) NOT NULL COMMENT '文档标题',
-  category       VARCHAR(50) DEFAULT NULL COMMENT '知识分类',
-  file_url       VARCHAR(255) DEFAULT NULL COMMENT '文档文件URL',
-  description    VARCHAR(500) DEFAULT NULL COMMENT '文档描述',
-  process_status VARCHAR(20) NOT NULL DEFAULT 'pending' COMMENT '处理状态：pending/success/failed',
-  enabled        TINYINT(1)  NOT NULL DEFAULT 1 COMMENT '是否启用',
-  created_at     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
-  updated_at     DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  id                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '文档ID',
+  title             VARCHAR(200) NOT NULL COMMENT '文档标题',
+  category          VARCHAR(50)  DEFAULT NULL COMMENT '知识分类',
+  body_part         VARCHAR(50)  DEFAULT NULL COMMENT '适用部位字典编码(injury_part)',
+  injury_type       VARCHAR(100) DEFAULT NULL COMMENT '损伤类型',
+  rehab_stage       VARCHAR(30)  DEFAULT NULL COMMENT '康复阶段字典编码(rehab_stage)',
+  tags              VARCHAR(500) DEFAULT NULL COMMENT '标签，英文逗号分隔',
+  description       VARCHAR(500) DEFAULT NULL COMMENT '文档描述',
+  content           MEDIUMTEXT   DEFAULT NULL COMMENT '知识正文',
+  source            VARCHAR(200) DEFAULT NULL COMMENT '来源',
+  contraindications VARCHAR(1000) DEFAULT NULL COMMENT '禁忌与注意事项',
+  file_url          VARCHAR(255) DEFAULT NULL COMMENT '文档文件URL',
+  process_status    VARCHAR(20)  NOT NULL DEFAULT 'pending' COMMENT '处理状态：pending/processing/success/failed',
+  failure_reason    VARCHAR(500) DEFAULT NULL COMMENT '处理失败原因（仅管理员可见）',
+  enabled           TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否启用：0停用 1启用（仅处理完成且正文非空可启用）',
+  created_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),
-  KEY idx_kd_status (process_status)
+  KEY idx_kd_status (process_status),
+  KEY idx_kd_visible (enabled, process_status),
+  KEY idx_kd_category (category),
+  KEY idx_kd_body_part (body_part),
+  KEY idx_kd_stage (rehab_stage),
+  CONSTRAINT chk_kd_process_status CHECK (process_status IN ('pending', 'processing', 'success', 'failed'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='知识文档表';
 
 -- ---------- 4.16 知识片段表 ----------
@@ -436,6 +449,11 @@ INSERT INTO t_dict (dict_type, dict_code, dict_name, sort) VALUES
 ('knowledge_category', 'knee',   '膝关节康复', 1),
 ('knowledge_category', 'ankle',  '踝关节康复', 2),
 ('knowledge_category', 'general','康复常识', 3),
+('knowledge_category', 'shoulder', '肩关节康复', 4),
+('knowledge_category', 'lumbar',   '腰部康复', 5),
+('knowledge_category', 'cervical', '颈部康复', 6),
+('knowledge_category', 'elbow',    '肘关节康复', 7),
+('knowledge_category', 'hip',      '髋关节康复', 8),
 ('injury_part', 'knee',      '膝关节',   1),
 ('injury_part', 'ankle',     '踝关节',   2),
 ('injury_part', 'shoulder',  '肩关节',   3),
@@ -498,6 +516,31 @@ INSERT INTO t_discomfort_record
  duration_minutes, trigger_scene, description, occur_time, severity, source, remark, deleted) VALUES
 (1, 1, 1, '右膝外侧', 'knee', 'pain', 3,
  15, 'after_exercise', '跑步后轻微酸胀，休息后缓解', NOW() - INTERVAL 2 DAY, 'mild', 'manual', NULL, 0);
+
+-- 模块7：演示知识文档（通用康复教育内容，具体方案请遵医嘱；不接入向量库/大模型）
+INSERT INTO t_knowledge_doc
+  (title, category, body_part, injury_type, rehab_stage, tags, description, content, source, contraindications, file_url, process_status, failure_reason, enabled) VALUES
+('膝关节前交叉韧带重建术后早期康复要点', '膝关节康复', 'knee', '前交叉韧带重建', 'acute',
+ '膝关节,前交叉韧带,术后早期,消肿,关节活动度',
+ '介绍术后早期消肿、关节活动度训练与股四头肌激活的注意事项',
+ '一、阶段目标\n术后早期以控制肿胀与疼痛、保护修复组织、逐步恢复关节活动度和激活股四头肌为主。具体负重时间、支具使用和活动度上限需遵医嘱或由康复师评估后确定。\n\n二、训练原则\n1. 循序渐进：从无痛或轻微不适范围内的动作开始，不与其他患者比较进度。\n2. 以症状为信号：训练后疼痛或肿胀明显加重、持续到第二天未缓解时，应减少负荷并联系康复师。\n3. 规律评估：按康复师安排复查，不自行大幅增加活动度、负重或训练次数。\n\n三、常见早期练习（需在专业人员指导下进行）\n1. 踝泵：通过踝关节屈伸促进下肢循环，具体次数与频率遵医嘱。\n2. 股四头肌等长收缩：在不引起明显疼痛的前提下激活大腿前侧肌肉。\n3. 关节活动度练习：在允许范围内缓慢进行，不强行追求角度。\n\n四、需要暂停训练并及时咨询的情况\n出现突发剧烈疼痛、关节明显肿胀或发热、关节交锁或明显不稳、伤口渗液红肿等情况时，应停止自行训练，及时联系康复师或就医。',
+ '示例康复教育资料（通用原则，具体方案请遵医嘱）',
+ '早期避免自行深蹲超过医嘱范围、避免跑跳、急停急转和负重扭转；不擅自拆除支具或增加负重；训练后症状明显加重时暂停训练并咨询康复师。',
+ NULL, 'success', NULL, 1),
+('踝关节扭伤恢复期康复训练原则', '踝关节康复', 'ankle', '踝关节扭伤', 'recovery',
+ '踝关节,扭伤,恢复期,平衡训练,活动度',
+ '踝关节扭伤恢复期的活动度、力量与平衡训练原则及需要暂停训练的情况',
+ '一、恢复期目标\n在急性肿胀和疼痛缓解后，逐步恢复踝关节活动度、周围肌肉力量和本体感觉，为恢复日常行走和运动做准备。恢复进度因人而异，需结合损伤程度和康复师评估。\n\n二、训练原则\n1. 先恢复活动度和基本力量，再逐步增加平衡与功能性训练。\n2. 训练中允许轻微酸胀，但不应出现明显疼痛、肿胀加重或关节不稳。\n3. 护具使用、负重进度和重返运动时间应遵循医生或康复师建议。\n\n三、可关注的内容\n1. 活动度：在无痛范围内缓慢练习，避免暴力牵拉。\n2. 力量：从低负荷等长收缩开始，逐步过渡到负重练习。\n3. 平衡与本体感觉：在安全环境中进行，必要时扶稳支撑物，防止跌倒。\n\n四、需要暂停并就医的情况\n扭伤后无法负重、明显畸形、快速肿胀或淤血明显，或训练中反复出现打软腿、关节不稳时，应停止训练并及时就医或咨询康复师。',
+ '示例康复教育资料（通用原则，具体方案请遵医嘱）',
+ '急性期明显肿胀、疼痛或无法负重时先就医评估，不自行热敷、揉搓或强行活动；恢复期避免过早进行跑跳、变向和急停急转；训练时如出现明显疼痛或关节不稳应立即停止。',
+ NULL, 'success', NULL, 1),
+('康复训练中的疼痛与负荷自我监测', '康复常识', NULL, NULL, NULL,
+ '疼痛监测,训练负荷,热身,恢复,就医提示',
+ '介绍康复训练中观察疼痛、肿胀与负荷反应的方法，以及需要及时就医的信号',
+ '一、为什么需要关注疼痛与负荷\n康复训练需要足够的刺激来促进恢复，但负荷增加过快可能导致疼痛、肿胀加重或再次损伤。学会观察训练前后的身体反应，有助于与康复师沟通并调整计划。\n\n二、常用自我观察方法\n1. 训练前记录疼痛程度和关节状态，明显不适时先不训练。\n2. 训练中关注疼痛、肿胀、无力或关节不稳等信号。\n3. 训练后观察症状是否在休息后缓解；若疼痛或肿胀持续加重，应减少负荷并联系康复师。\n\n三、负荷调整原则\n1. 每次只调整一个变量，例如动作难度、次数或负重，便于判断身体反应。\n2. 增加负荷后给身体留出恢复时间，不连续多天叠加高强度训练。\n3. 训练前做好热身，训练后根据康复师建议进行放松。\n\n四、需要及时就医的情况\n突发剧烈疼痛、明显肿胀、关节变形或无法负重、胸痛气促等异常情况，应停止运动并及时就医。本文为通用康复教育内容，不能替代医生或康复师的面诊评估。',
+ '示例康复教育资料（通用原则，不替代专业诊疗）',
+ '存在未控制的高血压、心脏病等基础疾病时，训练前先咨询医生；训练中如出现胸痛、气促、头晕、剧烈疼痛或关节明显肿胀，应立即停止并就医；不因追求进度而忽视身体警示信号。',
+ NULL, 'success', NULL, 1);
 
 -- ============================================================
 -- 建表完成校验：应返回 21

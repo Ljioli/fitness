@@ -79,7 +79,7 @@
               <button v-else-if="isChatting(a)" type="button" class="home-btn home-btn--sm"
                 @click="goChat(a.helpRequestId)">进入在线沟通</button>
               <button v-else type="button" class="home-btn home-btn--sm"
-                @click="go('/patient/requests')">查看求助进度</button>
+                @click="goRequest(a)">查看求助进度</button>
               <span v-if="a.status === 'help_requested'" class="risk-status-note">已求助</span>
             </div>
           </article>
@@ -209,8 +209,12 @@
             <div v-if="knowledge.length" class="knowledge-list">
               <button v-for="d in knowledge.slice(0, 3)" :key="d.id" type="button" class="knowledge-row"
                 @click="go('/patient/knowledge/' + d.id)">
-                <span class="knowledge-title">{{ d.title }}</span>
-                <span class="knowledge-meta">{{ d.category || '康复知识' }} · {{ fmtDate(d.updatedAt) }}</span>
+                <span class="knowledge-top">
+                  <span class="knowledge-title">{{ d.title }}</span>
+                  <span v-if="d.recommended" class="knowledge-rec-badge">为您推荐</span>
+                </span>
+                <span class="knowledge-meta">{{ d.category || '康复知识' }}{{ d.bodyPartText ? ' · ' + d.bodyPartText : '' }} · {{ fmtDate(d.updatedAt) }}</span>
+                <span v-if="d.recommended && d.recommendReason" class="knowledge-reason">{{ d.recommendReason }}</span>
               </button>
             </div>
             <p v-else class="info-empty">暂无康复知识文档</p>
@@ -339,7 +343,7 @@ const showProfileReminder = computed(() => {
 const knowledgeHint = computed(() => {
   const p = profile.value
   if (!p || !p.rehabSummary) return ''
-  return `当前康复档案：${p.rehabSummary}。进入知识库将优先筛选与受伤部位相关的分类，可随时切换。`
+  return `当前康复档案：${p.rehabSummary}。知识库将优先展示与档案部位、损伤类型和康复阶段相关的知识，并说明推荐依据。`
 })
 
 const todayExercises = computed(() =>
@@ -1250,6 +1254,13 @@ onMounted(() => {
   color: var(--g-dark);
 }
 
+.knowledge-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .knowledge-title {
   font-size: 13.5px;
   font-weight: 600;
@@ -1258,9 +1269,26 @@ onMounted(() => {
   word-break: break-word;
 }
 
+.knowledge-rec-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  background: var(--g);
+  border-radius: 3px;
+  font-size: 10.5px;
+  line-height: 1.7;
+  color: #fff;
+}
+
 .knowledge-meta {
   font-size: 12px;
   color: var(--text-3);
+}
+
+.knowledge-reason {
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-2);
+  word-break: break-word;
 }
 
 .knowledge-hint {
