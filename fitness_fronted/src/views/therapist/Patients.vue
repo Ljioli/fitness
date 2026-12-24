@@ -14,20 +14,28 @@
       <el-table v-loading="loading" :data="list" border stripe style="width:100%" empty-text="暂无患者服务记录">
         <el-table-column prop="id" label="申请ID" width="76" />
         <el-table-column prop="patientName" label="患者" width="110" />
-        <el-table-column prop="description" label="求助描述" min-width="180" show-overflow-tooltip />
-        <el-table-column prop="authScope" label="本次授权范围" width="190" show-overflow-tooltip />
-        <el-table-column label="康复档案摘要" width="190" show-overflow-tooltip>
+        <el-table-column label="类型 / 紧急程度" width="126">
+          <template #default="{ row }">
+            <div>{{ row.requestTypeText || '其他' }}</div>
+            <span class="urgency-tag" :class="row.urgency">{{ row.urgencyText || '普通' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="description" label="求助描述" min-width="170" show-overflow-tooltip />
+        <el-table-column prop="authScope" label="当前授权范围" width="190" show-overflow-tooltip />
+        <el-table-column label="康复档案摘要" width="180" show-overflow-tooltip>
           <template #default="{ row }">{{ row.rehabSummary || '患者未完善档案' }}</template>
         </el-table-column>
         <el-table-column prop="statusText" label="服务状态" width="90" />
         <el-table-column label="受理时间" width="150">
           <template #default="{ row }">{{ fmtDateTime(row.acceptedAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="250" fixed="right">
+        <el-table-column label="操作" width="290" fixed="right">
           <template #default="{ row }">
             <el-button type="primary" link size="small" @click="openData(row)">查看数据</el-button>
-            <el-button type="primary" link size="small" @click="openGuidance(row)">{{ row.guidance ? '编辑建议' : '指导建议' }}</el-button>
-            <template v-if="row.status === 'serving' || row.status === 'accepted'">
+            <el-button type="primary" link size="small" @click="openGuidance(row)">
+              {{ row.status === 'serving' ? (row.guidance ? '更新建议' : '指导建议') : '查看建议' }}
+            </el-button>
+            <template v-if="row.status === 'serving'">
               <el-button link size="small" @click="$router.push({ path: '/therapist/chat', query: { requestId: row.id } })">沟通</el-button>
               <el-button type="warning" link size="small" :loading="busy === row.id" @click="complete(row)">完成</el-button>
             </template>
@@ -35,15 +43,31 @@
           </template>
         </el-table-column>
       </el-table>
-      <div class="demo-tip">访问权限绑定具体申请，不因曾建立服务关系而继承其他申请的授权；基本资料默认包含当前康复档案摘要；服务完成后会话只读。</div>
+      <div class="demo-tip">
+        访问权限绑定具体申请，不因曾建立服务关系而继承其他申请的授权；授权范围包含提交前 30 天及服务期间持续更新数据，患者撤销后立即失效；服务完成后数据窗口与聊天冻结为只读，默认不能查看完成后新增的数据。
+      </div>
     </div>
 
-    <el-dialog v-model="guidanceVisible" title="填写康复指导建议" width="520px">
-      <p class="dlg-tip">患者：{{ currentRow?.patientName }} · 申请 #{{ currentRow?.id }}（保存后患者端“阶段康复总结”与“我的申请”可查看）</p>
-      <el-input v-model="guidanceText" type="textarea" :rows="6" maxlength="2000" show-word-limit placeholder="请填写康复指导建议，如训练频次、动作要点、注意事项等" />
+    <el-dialog v-model="guidanceVisible" :title="guidanceReadonly ? '康复师指导建议（历史版本）' : '填写康复指导建议（保存为新版本）'" width="560px">
+      <p class="dlg-tip">
+        患者：{{ currentRow?.patientName }} · 申请 #{{ currentRow?.id }}
+        <template v-if="!guidanceReadonly"> · 保存后生成第 {{ nextGuidanceVersion }} 版，患者端“阶段总结”与“求助详情”可查看</template>
+      </p>
+      <el-input v-model="guidanceText" type="textarea" :rows="6" maxlength="2000" show-word-limit
+        :disabled="guidanceReadonly" placeholder="请填写康复指导建议，如训练频次、动作要点、注意事项等" />
+      <div v-if="guidanceVersions.length" class="version-list">
+        <div class="version-list-title">历史版本（共 {{ guidanceVersions.length }} 个）</div>
+        <div v-for="g in guidanceVersions" :key="g.id" class="version-item">
+          <div class="version-head">
+            <strong>第 {{ g.versionNo }} 版</strong>
+            <span>{{ fmtDateTime(g.updatedAt || g.createdAt) }}</span>
+          </div>
+          <p>{{ g.content }}</p>
+        </div>
+      </div>
       <template #footer>
-        <el-button @click="guidanceVisible = false">取消</el-button>
-        <el-button type="primary" :loading="savingGuidance" @click="saveGuidance">保存指导建议</el-button>
+        <el-button @click="guidanceVisible = false">{{ guidanceReadonly ? '关闭' : '取消' }}</el-button>
+        <el-button v-if="!guidanceReadonly" type="primary" :loading="savingGuidance" @click="saveGuidance">保存为新版本</el-button>
       </template>
     </el-dialog>
 
@@ -52,9 +76,11 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { getTherapistPatients, completeTherapistRequest, saveTherapistGuidance } from '../../api/therapist'
+import {
+  getTherapistPatients, getTherapistRequestDetail, completeTherapistRequest, saveTherapistGuidance
+} from '../../api/therapist'
 import { fmtDateTime } from '../../utils/format'
 import PatientDataDrawer from '../../components/PatientDataDrawer.vue'
 
@@ -66,8 +92,14 @@ const currentRow = ref(null)
 const dataVisible = ref(false)
 const dataRequestId = ref(null)
 const guidanceVisible = ref(false)
+const guidanceReadonly = ref(false)
+const guidanceVersions = ref([])
 const guidanceText = ref('')
 const savingGuidance = ref(false)
+const nextGuidanceVersion = computed(() => {
+  const max = guidanceVersions.value.reduce((m, g) => Math.max(m, Number(g.versionNo) || 0), 0)
+  return max + 1
+})
 
 async function load() {
   loading.value = true
@@ -86,10 +118,21 @@ function openData(row) {
   dataVisible.value = true
 }
 
-function openGuidance(row) {
+async function openGuidance(row) {
   currentRow.value = row
+  guidanceReadonly.value = row.status !== 'serving'
   guidanceText.value = row.guidance || ''
+  guidanceVersions.value = []
   guidanceVisible.value = true
+  try {
+    const d = await getTherapistRequestDetail(row.id)
+    guidanceVersions.value = d?.guidanceVersions || []
+    if (d?.latestGuidance?.content && !guidanceText.value) {
+      guidanceText.value = d.latestGuidance.content
+    }
+  } catch (e) {
+    // 详情读取失败时至少保留列表中的最新建议
+  }
 }
 
 async function saveGuidance() {
@@ -98,7 +141,7 @@ async function saveGuidance() {
   savingGuidance.value = true
   try {
     await saveTherapistGuidance(currentRow.value.id, guidanceText.value.trim())
-    ElMessage.success('指导建议已保存，患者端可查看')
+    ElMessage.success('指导建议已保存为新版本，患者端可查看最新建议与历史版本')
     guidanceVisible.value = false
     await load()
   } catch (e) {
@@ -111,14 +154,14 @@ async function saveGuidance() {
 async function complete(row) {
   try {
     await ElMessageBox.confirm(
-      `确认将患者「${row.patientName}」的服务标记为已完成吗？完成后聊天会话将转为只读，无法继续发送消息。`,
+      `确认将患者「${row.patientName}」的服务标记为已完成吗？完成后聊天会话将转为只读，无法继续发送消息或修改指导建议，康复师默认不能查看完成后新增的数据。`,
       '完成服务', { type: 'warning', confirmButtonText: '确认完成', cancelButtonText: '取消' }
     )
   } catch (e) { return }
   busy.value = row.id
   try {
     await completeTherapistRequest(row.id)
-    ElMessage.success('服务已完成，会话已转为只读')
+    ElMessage.success('服务已完成，会话与指导建议已转为只读')
     await load()
   } catch (e) {
     // 错误提示由拦截器统一处理
@@ -133,4 +176,13 @@ onMounted(load)
 <style scoped>
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .dlg-tip { font-size: 12.5px; color: var(--text-2); line-height: 1.7; margin-bottom: 12px; }
+.urgency-tag { display: inline-block; margin-top: 2px; padding: 0 6px; font-size: 11px; line-height: 1.6; border: 1px solid var(--line); border-radius: 3px; color: var(--text-2); background: #f7f9f8; }
+.urgency-tag.urgent { color: #a66a00; background: #fff7e6; border-color: #f0d39a; }
+.urgency-tag.emergency { color: #a93226; background: #fbe4e0; border-color: #e9b3ac; }
+.version-list { margin-top: 12px; max-height: 220px; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 10px; }
+.version-list-title { font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+.version-item { padding: 8px 10px; margin-bottom: 8px; background: #f8faf9; border: 1px solid var(--line); border-radius: 4px; }
+.version-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-2); }
+.version-head strong { color: var(--g-dark); }
+.version-item p { margin-top: 4px; font-size: 12px; line-height: 1.7; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
 </style>

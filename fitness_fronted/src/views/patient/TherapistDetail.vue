@@ -50,19 +50,19 @@
           <div class="td-cases">
             <div class="td-case">
               <div class="td-case-head"><h3>提交求助申请</h3></div>
-              <p>选择康复师并填写当前康复诉求，提交后等待康复师受理。待处理状态下可随时撤回申请。</p>
+              <p>选择康复师、问题类型与紧急程度并填写当前康复诉求，提交后等待康复师受理。可关联本人阶段总结；待处理状态下可随时撤回申请（撤回后保留记录用于审计，默认列表隐藏）。</p>
             </div>
             <div class="td-case">
               <div class="td-case-head"><h3>数据授权与查看</h3></div>
-              <p>基本资料（含当前康复档案）默认授权；您可自主选择是否授权近 30 天运动记录、不适记录，便于康复师评估您的情况。</p>
+              <p>基本资料（含当前康复档案）默认授权且不可撤销；运动记录、不适记录、阶段总结默认勾选但可在提交前取消，也可在求助详情中随时撤销或恢复。授权范围包含申请提交前 30 天及服务期间持续更新的数据；服务完成后康复师默认不能查看完成后新增的数据。</p>
             </div>
             <div class="td-case">
               <div class="td-case-head"><h3>在线沟通与指导建议</h3></div>
-              <p>康复师受理后即开启在线沟通并建立服务关系，可在服务过程中获得康复指导建议。</p>
+              <p>康复师受理后即开启在线沟通并建立服务关系；指导建议每次保存都会生成新版本并保留历史，可在求助详情查看最新建议与全部历史版本。</p>
             </div>
             <div class="td-case">
               <div class="td-case-head"><h3>服务完成与记录保留</h3></div>
-              <p>康复师确认服务完成后，聊天记录将保留为只读，可随时回看历史消息与指导建议。</p>
+              <p>康复师确认服务完成后，聊天记录与指导建议转为只读，可在求助详情回看处理结果与历史版本；如需继续咨询可再次求助。</p>
             </div>
           </div>
         </section>
@@ -89,10 +89,40 @@
             </div>
           </div>
 
+          <div class="td-form-row">
+            <label class="td-field">
+              <span>问题类型</span>
+              <el-select v-model="requestType" size="small" style="width:100%">
+                <el-option label="训练疑问" value="training_question" />
+                <el-option label="不适加重" value="discomfort_worsening" />
+                <el-option label="计划调整" value="plan_adjustment" />
+                <el-option label="复诊咨询" value="followup_consultation" />
+                <el-option label="其他" value="other" />
+              </el-select>
+            </label>
+            <label class="td-field">
+              <span>紧急程度</span>
+              <el-select v-model="urgency" size="small" style="width:100%">
+                <el-option label="普通" value="normal" />
+                <el-option label="较急" value="urgent" />
+                <el-option label="紧急" value="emergency" />
+              </el-select>
+            </label>
+          </div>
+
           <div class="td-textarea">
             <textarea v-model="desc" maxlength="1000"
               placeholder="例如：前交叉韧带重建术后第4周，目前屈膝角度约90度，伴有轻度肿胀，期望恢复跑跳能力及日常上下楼梯..."></textarea>
             <span>{{ desc.length }}/1000</span>
+          </div>
+
+          <div v-if="aiSummaryAuth" class="td-summary-link">
+            <span class="td-summary-label">关联阶段总结（可选）</span>
+            <el-select v-model="summaryId" size="small" clearable placeholder="不关联阶段总结" style="width:100%">
+              <el-option v-for="s in summaries" :key="s.id"
+                :label="`近 ${s.periodDays} 天 · ${s.periodStart} 至 ${s.periodEnd}`" :value="s.id" />
+            </el-select>
+            <p v-if="!summaries.length" class="td-summary-empty">暂无可关联的阶段总结，可前往“阶段总结”生成后再提交。</p>
           </div>
 
           <div class="td-rehab">
@@ -125,25 +155,28 @@
             </div>
             <div class="td-auth-row">
               <div class="td-auth-text">
-                <strong>近 30 天运动记录</strong>
-                <p>允许康复师查阅运动项目、时长、强度与备注</p>
+                <strong>运动记录（提交前 30 天及服务期间持续更新）</strong>
+                <p>允许康复师查阅授权窗口内的运动项目、时长、强度与备注；可在求助详情随时撤销</p>
               </div>
               <el-switch v-model="exerciseAuth" />
             </div>
             <div class="td-auth-row">
               <div class="td-auth-text">
-                <strong>近 30 天不适记录</strong>
-                <p>允许康复师查阅不适部位、程度及描述</p>
+                <strong>不适记录（提交前 30 天及服务期间持续更新）</strong>
+                <p>允许康复师查阅授权窗口内不适部位、程度及描述；可在求助详情随时撤销</p>
               </div>
               <el-switch v-model="discomfortAuth" />
             </div>
             <div class="td-auth-row">
               <div class="td-auth-text">
                 <strong>阶段总结（可选）</strong>
-                <p>允许康复师查看您已生成的阶段总结（统计周期、指标与正文），未生成时为空</p>
+                <p>允许康复师查看您已生成的阶段总结（统计周期、指标与正文），未生成时为空；可在求助详情随时撤销</p>
               </div>
               <el-switch v-model="aiSummaryAuth" />
             </div>
+            <p class="td-auth-rule">
+              授权范围包含申请提交前 30 天及服务期间持续更新的数据；服务完成后康复师默认不能查看完成后新增的数据。撤销仅标记撤销时间并保留授权记录用于审计。
+            </p>
           </div>
 
           <button class="td-submit" :disabled="submitting" @click="submit">
@@ -169,25 +202,34 @@
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getTherapistDetail, getPatientProfile, createHelpRequest } from '../../api/patient'
+import { getTherapistDetail, getPatientProfile, getPatientSummaries, createHelpRequest } from '../../api/patient'
 
 const route = useRoute()
 const router = useRouter()
 const doctor = ref(null)
 const profile = ref(null)
+const summaries = ref([])
 const loading = ref(true)
 const submitting = ref(false)
 const desc = ref('')
+const requestType = ref('training_question')
+const urgency = ref('normal')
+const summaryId = ref(null)
 const exerciseAuth = ref(true)
 const discomfortAuth = ref(true)
 const aiSummaryAuth = ref(true)
 
+watch(aiSummaryAuth, (val) => {
+  if (!val) summaryId.value = null
+})
+
 async function load() {
   loading.value = true
   doctor.value = null
-  const [doctorRes, profileRes] = await Promise.allSettled([
+  const [doctorRes, profileRes, summaryRes] = await Promise.allSettled([
     getTherapistDetail(route.params.id),
-    getPatientProfile()
+    getPatientProfile(),
+    getPatientSummaries()
   ])
   if (doctorRes.status === 'fulfilled') {
     doctor.value = doctorRes.value
@@ -195,6 +237,7 @@ async function load() {
   if (profileRes.status === 'fulfilled') {
     profile.value = profileRes.value || null
   }
+  summaries.value = summaryRes.status === 'fulfilled' && Array.isArray(summaryRes.value) ? summaryRes.value : []
   loading.value = false
 }
 
@@ -210,6 +253,9 @@ async function submit() {
     await createHelpRequest({
       therapistId: Number(doctor.value.id),
       description: desc.value.trim(),
+      requestType: requestType.value,
+      urgency: urgency.value,
+      summaryId: aiSummaryAuth.value && summaryId.value ? Number(summaryId.value) : null,
       authTypes
     })
     ElMessage.success('求助申请已提交，等待' + doctor.value.name + '受理')
@@ -293,6 +339,13 @@ onMounted(load)
 .td-auth-text { flex: 1; }
 .td-auth-text strong { display: block; font-size: 11.5px; color: var(--text); line-height: 1.5; }
 .td-auth-text p { font-size: 10.5px; color: var(--text-3); margin-top: 3px; line-height: 1.5; }
+.td-auth-rule { margin-top: 10px; padding-top: 8px; border-top: 1px dashed #cfe6d7; font-size: 10.5px; line-height: 1.6; color: var(--g-dark); }
+.td-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.td-field { display: flex; flex-direction: column; gap: 4px; }
+.td-field > span { font-size: 11px; color: var(--text-3); }
+.td-summary-link { margin-top: 10px; }
+.td-summary-label { display: block; margin-bottom: 4px; font-size: 11px; color: var(--text-3); }
+.td-summary-empty { margin-top: 4px; font-size: 10.5px; line-height: 1.5; color: var(--text-3); }
 
 .td-submit { width: 100%; height: 42px; margin-top: 16px; border: 0; border-radius: 5px; display: flex; align-items: center; justify-content: center; gap: 6px; background: linear-gradient(90deg, #4cc38a, #1c8f5b); color: #fff; font-size: 13.5px; cursor: pointer; }
 .td-submit:hover { opacity: .92; }

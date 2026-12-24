@@ -48,6 +48,7 @@
                 <router-link v-for="c in m.children" :key="c.path" :to="c.path"
                   :class="{ active: isChildActive(c.path) }" role="menuitem" @click="closeMenus">
                   {{ c.title }}
+                  <span v-if="c.path === '/patient/chat' && unreadCount > 0" class="nav-badge">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
                 </router-link>
               </div>
             </div>
@@ -117,7 +118,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../store/user'
-import { getPatientProfile } from '../api/patient'
+import { getPatientProfile, getPatientChatUnread } from '../api/patient'
 
 const route = useRoute()
 const router = useRouter()
@@ -129,6 +130,25 @@ const profileStatusText = ref('')
 const mobileOpen = ref(false)
 const userOpen = ref(false)
 const serviceOpen = ref(false)
+const unreadCount = ref(0)
+let unreadTimer = null
+
+async function loadUnread() {
+  if (!store.token) {
+    unreadCount.value = 0
+    return
+  }
+  try {
+    const data = await getPatientChatUnread()
+    unreadCount.value = Number(data?.unreadCount || 0)
+  } catch (e) {
+    // 角标读取失败保持既有数值，不打断页面
+  }
+}
+
+function refreshUnread() {
+  loadUnread()
+}
 
 const menus = [
   { path: '/patient/home', title: '首页' },
@@ -204,13 +224,18 @@ onMounted(() => {
   document.body.className = 'theme-patient'
   document.addEventListener('click', handleDocumentClick)
   window.addEventListener('patient-profile-updated', loadProfileStatus)
+  window.addEventListener('chat-unread-refresh', refreshUnread)
   loadProfileStatus()
+  loadUnread()
+  unreadTimer = setInterval(loadUnread, 10000)
 })
 
 onUnmounted(() => {
   document.body.className = ''
   document.removeEventListener('click', handleDocumentClick)
   window.removeEventListener('patient-profile-updated', loadProfileStatus)
+  window.removeEventListener('chat-unread-refresh', refreshUnread)
+  if (unreadTimer) clearInterval(unreadTimer)
 })
 </script>
 
@@ -322,6 +347,23 @@ onUnmounted(() => {
   color: var(--text-2);
   white-space: nowrap;
   cursor: pointer;
+}
+
+.nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 9px;
+  background: #d9534f;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  vertical-align: middle;
 }
 
 .portal-menu-link:hover {

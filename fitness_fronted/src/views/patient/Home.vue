@@ -59,7 +59,7 @@
             <button v-else-if="isChatting(a)" type="button" class="home-btn home-btn--sm"
               @click="goChat(a.helpRequestId)">进入在线沟通</button>
             <button v-else type="button" class="home-btn home-btn--sm"
-              @click="go('/patient/requests')">查看求助进度</button>
+              @click="goRequest(a)">查看求助进度</button>
             <span v-if="a.status === 'help_requested'" class="risk-status-note">已求助，等待康复师处理</span>
           </div>
         </article>
@@ -174,7 +174,10 @@
 
           <div class="chat-entry">
             <div class="chat-entry-info">
-              <strong>在线沟通</strong>
+              <strong>
+                在线沟通
+                <span v-if="chatUnread > 0" class="chat-unread-badge">{{ chatUnread > 99 ? '99+' : chatUnread }} 条未读</span>
+              </strong>
               <span v-if="chatError">会话列表暂未读取成功，可进入在线沟通重试。</span>
               <span v-else-if="chatLoaded && chatSessions.length">
                 {{ activeChatCount ? `${activeChatCount} 个会话进行中` : `共 ${chatSessions.length} 个历史会话（只读）` }}
@@ -182,7 +185,9 @@
               <span v-else-if="chatLoaded">暂无会话，康复师受理求助后可在线沟通。</span>
               <span v-else>正在读取会话…</span>
             </div>
-            <button type="button" class="chat-entry-btn" @click="go('/patient/chat')">进入在线沟通 →</button>
+            <button type="button" class="chat-entry-btn" @click="go('/patient/chat')">
+              进入在线沟通<span v-if="chatUnread > 0" class="btn-badge">{{ chatUnread > 99 ? '99+' : chatUnread }}</span> →
+            </button>
           </div>
         </article>
       </section>
@@ -269,7 +274,8 @@ import {
   getPatientRecords,
   getPatientSummaries,
   getPatientRequests,
-  getPatientChatSessions
+  getPatientChatSessions,
+  getPatientChatUnread
 } from '../../api/patient'
 import { fmtDate, fmtDateTime, todayStr } from '../../utils/format'
 import RiskHelpDialog from '../../components/RiskHelpDialog.vue'
@@ -313,6 +319,7 @@ const requestsError = ref(false)
 const chatSessions = ref([])
 const chatLoaded = ref(false)
 const chatError = ref(false)
+const chatUnread = ref(0)
 
 const displayName = computed(() => store.realName || profile.value?.realName || '患者')
 
@@ -364,7 +371,7 @@ const todayItems = computed(() => [
 
 const latestSummary = computed(() => summaries.value[0] || null)
 const servingRequests = computed(() =>
-  requests.value.filter(r => r.status === 'serving' || r.status === 'accepted')
+  requests.value.filter(r => r.status === 'serving')
 )
 const pendingRequests = computed(() => requests.value.filter(r => r.status === 'pending'))
 const activeChatCount = computed(() => chatSessions.value.filter(s => !s.readOnly).length)
@@ -395,11 +402,21 @@ function go(path) {
   router.push(path)
 }
 
+// 模块6修复：求助相关入口统一进入求助详情（详情内嵌在线沟通与处理结果）
 function goChat(requestId) {
   if (requestId) {
-    router.push({ path: '/patient/chat', query: { requestId } })
+    router.push(`/patient/requests/${requestId}`)
   } else {
-    router.push('/patient/chat')
+    router.push('/patient/requests')
+  }
+}
+
+// 风险卡上的求助申请跳转：已关联申请则进入对应求助详情，否则进入求助列表
+function goRequest(alert) {
+  if (alert && alert.helpRequestId) {
+    router.push(`/patient/requests/${alert.helpRequestId}`)
+  } else {
+    router.push('/patient/requests')
   }
 }
 
@@ -422,7 +439,7 @@ function openHelp(alert) {
 
 /** 求助已受理（服务中）时可直接进入在线沟通，否则去“我的求助”看进度 */
 function isChatting(alert) {
-  return alert.helpRequestId && (alert.helpRequestStatus === 'serving' || alert.helpRequestStatus === 'accepted')
+  return alert.helpRequestId && alert.helpRequestStatus === 'serving'
 }
 
 async function onHelpSubmitted() {
@@ -475,6 +492,12 @@ async function loadChatSessions() {
     chatLoaded.value = true
   } catch (e) {
     chatError.value = true
+  }
+  try {
+    const unread = await getPatientChatUnread()
+    chatUnread.value = Number(unread?.unreadCount || 0)
+  } catch (e) {
+    // 未读数读取失败不影响首页
   }
 }
 
@@ -1083,6 +1106,38 @@ onMounted(() => {
 .chat-entry-info {
   flex: 1;
   min-width: 180px;
+}
+
+.chat-unread-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: #d9534f;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.chat-unread-badge,
+.btn-badge {
+  line-height: 16px;
+}
+
+.btn-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  margin: 0 4px;
+  border-radius: 8px;
+  background: #fff;
+  color: #d9534f;
+  font-size: 10px;
+  font-weight: 700;
 }
 
 .chat-entry-info strong {

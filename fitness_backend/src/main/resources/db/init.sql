@@ -85,16 +85,23 @@ CREATE TABLE t_help_request (
   patient_id    BIGINT       NOT NULL COMMENT '患者ID',
   therapist_id  BIGINT       NOT NULL COMMENT '康复师ID',
   description   VARCHAR(1000) NOT NULL COMMENT '求助描述',
-  status        VARCHAR(20)  NOT NULL DEFAULT 'pending' COMMENT '状态：pending/accepted/serving/completed/rejected',
+  request_type  VARCHAR(30)  NOT NULL DEFAULT 'other' COMMENT '问题类型：training_question/discomfort_worsening/plan_adjustment/followup_consultation/other',
+  urgency       VARCHAR(20)  NOT NULL DEFAULT 'normal' COMMENT '紧急程度：normal普通/urgent较急/emergency紧急',
+  risk_alert_id BIGINT       DEFAULT NULL COMMENT '关联风险预警ID（一键求助）',
+  summary_id    BIGINT       DEFAULT NULL COMMENT '关联阶段总结ID（可选，需同时授权 ai_summary）',
+  status        VARCHAR(20)  NOT NULL DEFAULT 'pending' COMMENT '状态：pending待处理/serving服务中/completed已完成/rejected已拒绝/withdrawn已撤回',
   reject_reason VARCHAR(500) DEFAULT NULL COMMENT '拒绝原因(选填)',
   created_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '提交时间(授权时间边界基准)',
   accepted_at   DATETIME     DEFAULT NULL COMMENT '受理时间',
   completed_at  DATETIME     DEFAULT NULL COMMENT '完成时间',
+  withdrawn_at  DATETIME     DEFAULT NULL COMMENT '撤回时间（状态 withdrawn 时记录，用于审计）',
   updated_at    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),
   KEY idx_hr_patient (patient_id),
   KEY idx_hr_therapist (therapist_id),
   KEY idx_hr_status (status),
+  KEY idx_hr_risk_alert (risk_alert_id),
+  KEY idx_hr_summary (summary_id),
   CONSTRAINT fk_hr_patient FOREIGN KEY (patient_id) REFERENCES t_patient(id),
   CONSTRAINT fk_hr_therapist FOREIGN KEY (therapist_id) REFERENCES t_therapist(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='求助申请表(5态)';
@@ -105,13 +112,17 @@ CREATE TABLE t_authorization (
   id         BIGINT      NOT NULL AUTO_INCREMENT COMMENT '授权ID',
   request_id BIGINT      NOT NULL COMMENT '申请ID(授权绑定申请)',
   auth_type  VARCHAR(30) NOT NULL COMMENT '授权类型：basic/exercise/discomfort/ai_summary',
+  revoked_at DATETIME    DEFAULT NULL COMMENT '撤销时间；为空表示当前有效授权，撤销不物理删除',
   created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   PRIMARY KEY (id),
+  UNIQUE KEY uk_auth_request_type (request_id, auth_type),
   KEY idx_auth_request (request_id),
   CONSTRAINT fk_auth_request FOREIGN KEY (request_id) REFERENCES t_help_request(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='授权记录表(绑定具体申请)';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='授权记录表(绑定具体申请，撤销保留审计)';
 
 -- ---------- 4.6 聊天会话表 ----------
+-- 模块6修复（20261223_module6_fix.sql）：初始化直接建表即含 uk_session_request(request_id)；
+-- 已有库迁移时先合并重复会话并迁移消息，再建立同一唯一键，保证受理并发不会产生重复会话。
 DROP TABLE IF EXISTS t_chat_session;
 CREATE TABLE t_chat_session (
   id           BIGINT      NOT NULL AUTO_INCREMENT COMMENT '会话ID',
@@ -137,10 +148,11 @@ CREATE TABLE t_chat_message (
   sender_role VARCHAR(20)  NOT NULL COMMENT '发送角色：patient/therapist',
   content     VARCHAR(1000) NOT NULL COMMENT '消息内容',
   msg_type    VARCHAR(20)  NOT NULL DEFAULT 'text' COMMENT '类型：text/image',
-  is_read     TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否已读',
+  is_read     TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否已读（0未读 1已读）',
   created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '发送时间',
   PRIMARY KEY (id),
   KEY idx_msg_session (session_id, created_at),
+  KEY idx_msg_unread (session_id, sender_role, is_read),
   CONSTRAINT fk_msg_session FOREIGN KEY (session_id) REFERENCES t_chat_session(id),
   CONSTRAINT fk_msg_sender FOREIGN KEY (sender_id) REFERENCES t_user(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='聊天消息表';
@@ -205,10 +217,12 @@ CREATE TABLE t_guidance (
   id           BIGINT       NOT NULL AUTO_INCREMENT COMMENT '建议ID',
   request_id   BIGINT       NOT NULL COMMENT '申请ID',
   therapist_id BIGINT       NOT NULL COMMENT '康复师ID',
+  version_no   INT          NOT NULL DEFAULT 1 COMMENT '版本号：同一申请从1递增，每次保存新增一行',
   content      VARCHAR(2000) NOT NULL COMMENT '建议内容',
   created_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at   DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (id),
+  UNIQUE KEY uk_guidance_request_version (request_id, version_no),
   KEY idx_gui_request (request_id),
   CONSTRAINT fk_gui_request FOREIGN KEY (request_id) REFERENCES t_help_request(id),
   CONSTRAINT fk_gui_therapist FOREIGN KEY (therapist_id) REFERENCES t_therapist(id)

@@ -11,12 +11,13 @@ public final class BizConstants {
     private BizConstants() {
     }
 
+    /** 模块6：状态机收敛为 pending → serving → completed，及 pending → rejected / withdrawn */
     public static final Map<String, String> STATUS_TEXT = Map.of(
             "pending", "待处理",
-            "accepted", "已受理",
             "serving", "服务中",
             "completed", "已完成",
-            "rejected", "已拒绝"
+            "rejected", "已拒绝",
+            "withdrawn", "已撤回"
     );
 
     public static final Map<String, String> AUTH_TEXT = Map.of(
@@ -24,6 +25,20 @@ public final class BizConstants {
             "exercise", "运动记录",
             "discomfort", "不适记录",
             "ai_summary", "阶段总结"
+    );
+
+    public static final Map<String, String> REQUEST_TYPE_TEXT = Map.of(
+            "training_question", "训练疑问",
+            "discomfort_worsening", "不适加重",
+            "plan_adjustment", "计划调整",
+            "followup_consultation", "复诊咨询",
+            "other", "其他"
+    );
+
+    public static final Map<String, String> URGENCY_TEXT = Map.of(
+            "normal", "普通",
+            "urgent", "较急",
+            "emergency", "紧急"
     );
 
     public static final Map<String, String> SEVERITY_TEXT = Map.of(
@@ -65,6 +80,14 @@ public final class BizConstants {
 
     public static String statusText(String status) {
         return STATUS_TEXT.getOrDefault(status, status == null ? "" : status);
+    }
+
+    public static String requestTypeText(String type) {
+        return REQUEST_TYPE_TEXT.getOrDefault(type, type == null ? "" : type);
+    }
+
+    public static String urgencyText(String urgency) {
+        return URGENCY_TEXT.getOrDefault(urgency, urgency == null ? "" : urgency);
     }
 
     public static String authText(String type) {

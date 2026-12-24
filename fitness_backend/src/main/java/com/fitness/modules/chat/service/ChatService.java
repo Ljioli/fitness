@@ -54,9 +54,59 @@ public class ChatService {
                     .orderByDesc(ChatSession::getCreatedAt));
         }
         List<Map<String, Object>> result = new ArrayList<>();
-        for (ChatSession s : sessions) {
-            result.add(sessionMap(s, role));
+        if (sessions != null) {
+            for (ChatSession s : sessions) {
+                result.add(sessionMap(s, role));
+            }
         }
+        // 会话按最后消息时间倒序（无消息时按会话创建时间），同一时间按会话ID倒序
+        result.sort((a, b) -> {
+            LocalDateTime ta = a.get("lastTime") instanceof LocalDateTime ? (LocalDateTime) a.get("lastTime") : null;
+            LocalDateTime tb = b.get("lastTime") instanceof LocalDateTime ? (LocalDateTime) b.get("lastTime") : null;
+            if (ta != null && tb != null) {
+                int c = tb.compareTo(ta);
+                if (c != 0) {
+                    return c;
+                }
+            } else if (ta != null) {
+                return -1;
+            } else if (tb != null) {
+                return 1;
+            }
+            Long ia = a.get("id") instanceof Number ? ((Number) a.get("id")).longValue() : 0L;
+            Long ib = b.get("id") instanceof Number ? ((Number) b.get("id")).longValue() : 0L;
+            return Long.compare(ib, ia);
+        });
+        return result;
+    }
+
+    /** 当前用户未读消息总数（用于患者端/康复师端菜单、首页入口角标） */
+    public Map<String, Object> unreadCount(Long userId, String role) {
+        List<ChatSession> sessions;
+        if ("patient".equals(role)) {
+            Patient patient = requirePatient(userId);
+            sessions = chatSessionMapper.selectList(new LambdaQueryWrapper<ChatSession>()
+                    .eq(ChatSession::getPatientId, patient.getId()));
+        } else {
+            Therapist therapist = requireTherapist(userId);
+            sessions = chatSessionMapper.selectList(new LambdaQueryWrapper<ChatSession>()
+                    .eq(ChatSession::getTherapistId, therapist.getId()));
+        }
+        long total = 0L;
+        List<Map<String, Object>> items = new ArrayList<>();
+        if (sessions != null) {
+            for (ChatSession s : sessions) {
+                long count = unreadOf(s, role);
+                total += count;
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("requestId", s.getRequestId());
+                item.put("unreadCount", count);
+                items.add(item);
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("unreadCount", total);
+        result.put("sessions", items);
         return result;
     }
 
@@ -96,6 +146,9 @@ public class ChatService {
         result.put("status", session.getStatus());
         result.put("readOnly", "read_only".equals(session.getStatus()));
         result.put("requestStatus", request == null ? null : request.getStatus());
+        result.put("requestStatusText", request == null ? "" : com.fitness.common.BizConstants.statusText(request.getStatus()));
+        result.put("canSend", "active".equals(session.getStatus())
+                && request != null && "serving".equals(request.getStatus()));
         result.put("peerName", peerName(session, role));
         result.put("messages", items);
         return result;
@@ -114,7 +167,7 @@ public class ChatService {
             throw new BusinessException(ResultCode.CONFLICT.getCode(), "服务已完成，当前会话为只读，无法发送消息");
         }
         HelpRequest request = helpRequestMapper.selectById(session.getRequestId());
-        if (request == null || !("serving".equals(request.getStatus()) || "accepted".equals(request.getStatus()))) {
+        if (request == null || !"serving".equals(request.getStatus())) {
             throw new BusinessException(ResultCode.CONFLICT.getCode(), "当前申请不在服务中，无法发送消息");
         }
         ChatMessage message = new ChatMessage();
@@ -174,9 +227,18 @@ public class ChatService {
         m.put("peerName", peerName(s, role));
         m.put("lastMessage", lastMsg == null ? "" : lastMsg.getContent());
         m.put("lastTime", lastMsg == null ? s.getCreatedAt() : lastMsg.getCreatedAt());
+        m.put("unreadCount", unreadOf(s, role));
         m.put("createdAt", s.getCreatedAt());
         m.put("closedAt", s.getClosedAt());
         return m;
+    }
+
+    private long unreadOf(ChatSession s, String role) {
+        Long count = chatMessageMapper.selectCount(new LambdaQueryWrapper<ChatMessage>()
+                .eq(ChatMessage::getSessionId, s.getId())
+                .ne(ChatMessage::getSenderRole, role)
+                .eq(ChatMessage::getIsRead, 0));
+        return count == null ? 0L : count;
     }
 
     private String peerName(ChatSession s, String role) {

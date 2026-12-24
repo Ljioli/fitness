@@ -324,7 +324,7 @@ public class AdminService {
                 .orderByDesc(HelpRequest::getCreatedAt)
                 .orderByDesc(HelpRequest::getId);
         if (status != null && !status.isBlank() && !"all".equals(status)) {
-            if (!List.of("pending", "accepted", "serving", "completed", "rejected").contains(status)) {
+            if (!List.of("pending", "serving", "completed", "rejected", "withdrawn").contains(status)) {
                 throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的申请状态筛选");
             }
             qw.eq(HelpRequest::getStatus, status);
@@ -335,9 +335,23 @@ public class AdminService {
             User pUser = p == null ? null : userMapper.selectById(p.getUserId());
             Therapist t = therapistMapper.selectById(r.getTherapistId());
             User tUser = t == null ? null : userMapper.selectById(t.getUserId());
-            List<String> types = authorizationMapper.selectList(new LambdaQueryWrapper<Authorization>()
-                    .eq(Authorization::getRequestId, r.getId())).stream()
-                    .map(Authorization::getAuthType).collect(Collectors.toList());
+            List<Authorization> authRows = authorizationMapper.selectList(new LambdaQueryWrapper<Authorization>()
+                    .eq(Authorization::getRequestId, r.getId()));
+            List<String> types = new ArrayList<>();
+            types.add("basic");
+            java.util.Set<String> activeTypes = new java.util.LinkedHashSet<>();
+            if (authRows != null) {
+                for (Authorization a : authRows) {
+                    if (a.getAuthType() != null && a.getRevokedAt() == null) {
+                        activeTypes.add(a.getAuthType());
+                    }
+                }
+            }
+            for (String type : new String[]{"exercise", "discomfort", "ai_summary"}) {
+                if (activeTypes.contains(type)) {
+                    types.add(type);
+                }
+            }
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", r.getId());
             m.put("patientId", r.getPatientId());
@@ -345,6 +359,10 @@ public class AdminService {
             m.put("therapistId", r.getTherapistId());
             m.put("therapistName", tUser == null ? "未知康复师" : tUser.getRealName());
             m.put("description", r.getDescription());
+            m.put("requestType", r.getRequestType() == null ? "other" : r.getRequestType());
+            m.put("requestTypeText", BizConstants.requestTypeText(r.getRequestType() == null ? "other" : r.getRequestType()));
+            m.put("urgency", r.getUrgency() == null ? "normal" : r.getUrgency());
+            m.put("urgencyText", BizConstants.urgencyText(r.getUrgency() == null ? "normal" : r.getUrgency()));
             m.put("status", r.getStatus());
             m.put("statusText", BizConstants.statusText(r.getStatus()));
             m.put("rejectReason", r.getRejectReason());
@@ -353,6 +371,7 @@ public class AdminService {
             m.put("createdAt", r.getCreatedAt());
             m.put("acceptedAt", r.getAcceptedAt());
             m.put("completedAt", r.getCompletedAt());
+            m.put("withdrawnAt", r.getWithdrawnAt());
             result.add(m);
         }
         return result;

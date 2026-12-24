@@ -33,6 +33,7 @@ const routes = [
       { path: "therapists", name: "PatientTherapists", component: () => import("../views/patient/Therapists.vue"), meta: { title: "康复师列表", activeMenu: "/patient/therapists" } },
       { path: "therapists/:id", name: "PatientTherapistDetail", component: () => import("../views/patient/TherapistDetail.vue"), meta: { title: "康复师详情", activeMenu: "/patient/therapists" } },
       { path: "requests", name: "PatientRequests", component: () => import("../views/patient/Requests.vue"), meta: { title: "我的求助", activeMenu: "/patient/therapists" } },
+      { path: "requests/:id", name: "PatientRequestDetail", component: () => import("../views/patient/RequestDetail.vue"), meta: { title: "求助详情", activeMenu: "/patient/therapists" } },
       { path: "chat", name: "PatientChat", component: () => import("../views/patient/Chat.vue"), meta: { title: "在线沟通", activeMenu: "/patient/therapists" } },
       { path: "ai", name: "PatientAI", component: () => import("../views/patient/AIQA.vue"), meta: { title: "AI咨询", activeMenu: "/patient/ai" } },
       { path: "summary", name: "PatientSummary", component: () => import("../views/patient/Summary.vue"), meta: { title: "阶段总结", activeMenu: "/patient/summary" } },

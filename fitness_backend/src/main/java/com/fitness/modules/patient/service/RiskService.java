@@ -69,9 +69,9 @@ public class RiskService {
     public static final String STATUS_CLOSED = "closed";
 
     /** 求助申请仍在进行中的状态（待受理/服务中），此时不允许对同一预警重复一键求助 */
-    private static final Set<String> ACTIVE_REQUEST_STATUS = Set.of("pending", "serving", "accepted");
+    private static final Set<String> ACTIVE_REQUEST_STATUS = Set.of("pending", "serving");
     /** 康复师可查看患者数据的申请状态（与 TherapistService 的患者数据授权规则一致） */
-    public static final Set<String> SERVED_REQUEST_STATUS = Set.of("serving", "accepted", "completed");
+    public static final Set<String> SERVED_REQUEST_STATUS = Set.of("serving", "completed");
 
     private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd");
     private static final DateTimeFormatter DATETIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
@@ -566,13 +566,31 @@ public class RiskService {
      * 这里只按已授权的来源类型过滤，不自行扩大授权。
      */
     public Map<String, Object> patientRiskHistory(Long patientId, Collection<String> sourceTypes) {
+        return patientRiskHistory(patientId, sourceTypes, null, null);
+    }
+
+    /**
+     * 模块6（方案A）：按“有效授权 + 可见时间窗口 [from, to]”返回风险历史，
+     * 其中 from = 申请提交前30天、to = 完成时间或当前；服务完成后不返回完成后新增的预警。
+     */
+    public Map<String, Object> patientRiskHistory(Long patientId, Collection<String> sourceTypes,
+                                                  LocalDateTime from, LocalDateTime to) {
         List<Map<String, Object>> alerts = new ArrayList<>();
         if (patientId != null && sourceTypes != null && !sourceTypes.isEmpty()) {
-            List<RiskAlert> list = riskAlertMapper.selectList(new LambdaQueryWrapper<RiskAlert>()
+            LambdaQueryWrapper<RiskAlert> qw = new LambdaQueryWrapper<RiskAlert>()
                     .eq(RiskAlert::getPatientId, patientId)
-                    .in(RiskAlert::getSourceType, sourceTypes));
-            list.sort(RiskService::compareCreatedDesc);
-            alerts = list.stream().map(a -> alertMap(a, false)).collect(Collectors.toList());
+                    .in(RiskAlert::getSourceType, sourceTypes);
+            if (from != null) {
+                qw.ge(RiskAlert::getCreatedAt, from);
+            }
+            if (to != null) {
+                qw.le(RiskAlert::getCreatedAt, to);
+            }
+            List<RiskAlert> list = riskAlertMapper.selectList(qw);
+            if (list != null) {
+                list.sort(RiskService::compareCreatedDesc);
+                alerts = list.stream().map(a -> alertMap(a, false)).collect(Collectors.toList());
+            }
         }
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("patientId", patientId);
@@ -606,6 +624,18 @@ public class RiskService {
         List<RiskAlert> list = riskAlertMapper.selectList(new LambdaQueryWrapper<RiskAlert>()
                 .eq(RiskAlert::getPatientId, patientId));
         return list == null ? new ArrayList<>() : list;
+    }
+
+    /** 模块6：按患者与预警ID查询（仅允许患者本人查看关联的风险摘要） */
+    public RiskAlert alertById(Long patientId, Long alertId) {
+        if (patientId == null || alertId == null) {
+            return null;
+        }
+        RiskAlert alert = riskAlertMapper.selectById(alertId);
+        if (alert == null || !Objects.equals(alert.getPatientId(), patientId)) {
+            return null;
+        }
+        return alert;
     }
 
     /** 批量查询求助申请关联的风险预警（用于康复师申请列表的风险标识，避免逐行查询） */
@@ -918,7 +948,7 @@ public class RiskService {
             Long active = helpRequestMapper.selectCount(new LambdaQueryWrapper<HelpRequest>()
                     .eq(HelpRequest::getPatientId, patientId)
                     .eq(HelpRequest::getTherapistId, t.getId())
-                    .in(HelpRequest::getStatus, "pending", "serving", "accepted"));
+                    .in(HelpRequest::getStatus, "pending", "serving"));
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", t.getId());
             m.put("name", u.getRealName());

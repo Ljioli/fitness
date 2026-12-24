@@ -8,6 +8,7 @@ import com.fitness.modules.patient.dto.ExerciseRequest;
 import com.fitness.modules.patient.dto.GenerateSummaryRequest;
 import com.fitness.modules.patient.dto.ProfileUpdateRequest;
 import com.fitness.modules.patient.dto.RehabProfileRequest;
+import com.fitness.modules.patient.dto.UpdateAuthorizationsRequest;
 import com.fitness.modules.patient.service.PatientService;
 import com.fitness.modules.patient.service.RehabRecordService;
 import com.fitness.modules.patient.service.RiskService;
@@ -71,10 +72,12 @@ public class PatientController {
         return Result.ok(patientService.therapistDetail(id));
     }
 
-    // ---------- 求助申请 ----------
+    // ---------- 求助申请（模块6：求助详情为患者唯一主入口） ----------
+    /** 我的求助列表：默认隐藏已撤回申请；includeWithdrawn=true 时可查看撤回记录用于审计回顾 */
     @GetMapping("/requests")
-    public Result<List<Map<String, Object>>> requests() {
-        return Result.ok(patientService.requests(jwtUtil.getCurrentUserId()));
+    public Result<List<Map<String, Object>>> requests(
+            @RequestParam(required = false, defaultValue = "false") Boolean includeWithdrawn) {
+        return Result.ok(patientService.requests(jwtUtil.getCurrentUserId(), includeWithdrawn));
     }
 
     @PostMapping("/requests")
@@ -82,10 +85,23 @@ public class PatientController {
         return Result.ok(patientService.createRequest(jwtUtil.getCurrentUserId(), request), "求助申请已提交，请等待康复师受理");
     }
 
+    /** 求助详情：患者唯一主入口（状态进度、描述、档案摘要、授权范围、关联风险/记录/总结、指导版本与处理结果） */
+    @GetMapping("/requests/{id}")
+    public Result<Map<String, Object>> requestDetail(@PathVariable Long id) {
+        return Result.ok(patientService.requestDetail(jwtUtil.getCurrentUserId(), id));
+    }
+
+    /** 调整可选授权（exercise/discomfort/ai_summary）：撤销写入 revoked_at 保留审计，不物理删除 */
+    @PutMapping("/requests/{id}/authorizations")
+    public Result<Map<String, Object>> updateAuthorizations(@PathVariable Long id,
+                                                            @RequestBody(required = false) UpdateAuthorizationsRequest request) {
+        List<String> types = request == null ? null : request.getAuthTypes();
+        return Result.ok(patientService.updateAuthorizations(jwtUtil.getCurrentUserId(), id, types), "授权范围已更新");
+    }
+
     @DeleteMapping("/requests/{id}")
-    public Result<Void> withdrawRequest(@PathVariable Long id) {
-        patientService.withdrawRequest(jwtUtil.getCurrentUserId(), id);
-        return Result.ok(null, "申请已撤回");
+    public Result<Map<String, Object>> withdrawRequest(@PathVariable Long id) {
+        return Result.ok(patientService.withdrawRequest(jwtUtil.getCurrentUserId(), id), "申请已撤回");
     }
 
     // ---------- 风险提示（模块4） ----------

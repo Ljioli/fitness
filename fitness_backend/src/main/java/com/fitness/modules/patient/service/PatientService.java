@@ -76,6 +76,10 @@ public class PatientService {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private static final Set<String> AUTH_TYPES = Set.of("basic", "exercise", "discomfort", "ai_summary");
+    private static final List<String> AUTH_ORDER = List.of("basic", "exercise", "discomfort", "ai_summary");
+    private static final List<String> OPTIONAL_AUTH_TYPES = List.of("exercise", "discomfort", "ai_summary");
+    private static final String AUTH_RULE_TEXT =
+            "授权范围包含申请提交前30天及服务期间持续更新的数据；您可随时撤销或恢复运动记录、不适记录、阶段总结等可选授权（基本资料默认授权且不可撤销）；服务完成后，康复师默认不能查看完成后新增的数据。";
     private static final Set<Integer> SUMMARY_PERIOD_DAYS = Set.of(7, 14, 30);
     private static final int SUMMARY_MIN_RECORDS = 3;
     private static final int SUMMARY_CONTENT_MAX = 4000;
@@ -224,7 +228,7 @@ public class PatientService {
                 .eq(HelpRequest::getPatientId, patient.getId()));
         long servingCount = helpRequestMapper.selectCount(new LambdaQueryWrapper<HelpRequest>()
                 .eq(HelpRequest::getPatientId, patient.getId())
-                .in(HelpRequest::getStatus, "serving", "accepted"));
+                .eq(HelpRequest::getStatus, "serving"));
         long summaryCount = stageSummaryMapper.selectCount(new LambdaQueryWrapper<StageSummary>()
                 .eq(StageSummary::getPatientId, patient.getId()));
 
@@ -316,12 +320,26 @@ public class PatientService {
     // ================= 求助申请 =================
 
     public List<Map<String, Object>> requests(Long userId) {
+        return requests(userId, false);
+    }
+
+    /**
+     * 患者求助列表：默认隐藏已撤回申请；includeWithdrawn=true 时包含已撤回记录（仅用于审计回顾）。
+     */
+    public List<Map<String, Object>> requests(Long userId, Boolean includeWithdrawn) {
         Patient patient = requirePatient(userId);
-        List<HelpRequest> list = helpRequestMapper.selectList(new LambdaQueryWrapper<HelpRequest>()
+        LambdaQueryWrapper<HelpRequest> qw = new LambdaQueryWrapper<HelpRequest>()
                 .eq(HelpRequest::getPatientId, patient.getId())
                 .orderByDesc(HelpRequest::getCreatedAt)
-                .orderByDesc(HelpRequest::getId));
+                .orderByDesc(HelpRequest::getId);
+        if (!Boolean.TRUE.equals(includeWithdrawn)) {
+            qw.ne(HelpRequest::getStatus, "withdrawn");
+        }
+        List<HelpRequest> list = helpRequestMapper.selectList(qw);
         List<Map<String, Object>> result = new ArrayList<>();
+        if (list == null) {
+            return result;
+        }
         for (HelpRequest r : list) {
             result.add(requestMap(r));
         }
@@ -346,6 +364,16 @@ public class PatientService {
         if (desc.length() > 1000) {
             throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "求助描述不能超过1000字");
         }
+        String requestType = req.getRequestType() == null || req.getRequestType().isBlank()
+                ? "other" : req.getRequestType().trim();
+        if (!BizConstants.REQUEST_TYPE_TEXT.containsKey(requestType)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的问题类型");
+        }
+        String urgency = req.getUrgency() == null || req.getUrgency().isBlank()
+                ? "normal" : req.getUrgency().trim();
+        if (!BizConstants.URGENCY_TEXT.containsKey(urgency)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的紧急程度");
+        }
         Set<String> types = new LinkedHashSet<>();
         types.add("basic");
         if (req.getAuthTypes() != null) {
@@ -362,24 +390,46 @@ public class PatientService {
         Long active = helpRequestMapper.selectCount(new LambdaQueryWrapper<HelpRequest>()
                 .eq(HelpRequest::getPatientId, patient.getId())
                 .eq(HelpRequest::getTherapistId, therapist.getId())
-                .in(HelpRequest::getStatus, "pending", "serving", "accepted"));
+                .in(HelpRequest::getStatus, "pending", "serving"));
         if (active != null && active > 0) {
             throw new BusinessException(ResultCode.CONFLICT.getCode(), "您与该康复师已有进行中的求助申请，请勿重复提交");
         }
-        // 模块4：一键求助（带 alertId）必须由患者显式确认授权范围，且对应预警处于待处理状态
+        // 模块6：关联阶段总结必须属于本人、仍有效且同时授权 ai_summary，避免“关联即越权查看”
+        Long summaryId = req.getSummaryId();
+        if (summaryId != null) {
+            StageSummary summary = stageSummaryMapper.selectById(summaryId);
+            if (summary == null || !patient.getId().equals(summary.getPatientId())) {
+                throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "阶段总结不存在");
+            }
+            if (SUMMARY_STATUS_EXPIRED.equals(summary.getStatus())) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "该阶段总结已过期，无法关联");
+            }
+            if (!types.contains("ai_summary")) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "关联阶段总结需同时授权查看阶段总结");
+            }
+        }
+        // 模块4/6：一键求助（带 alertId/riskAlertId）必须由患者显式确认授权范围，且对应预警处于待处理状态
+        Long alertId = req.getAlertId() != null ? req.getAlertId() : req.getRiskAlertId();
         RiskAlert riskAlert = null;
-        if (req.getAlertId() != null) {
+        if (alertId != null) {
             if (!Boolean.TRUE.equals(req.getRiskAuthConfirmed())) {
                 throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "请确认授权范围后再发起一键求助");
             }
-            riskAlert = riskService.requireHelpableAlert(patient.getId(), req.getAlertId());
+            riskAlert = riskService.requireHelpableAlert(patient.getId(), alertId);
         }
 
         HelpRequest request = new HelpRequest();
         request.setPatientId(patient.getId());
         request.setTherapistId(therapist.getId());
         request.setDescription(desc);
+        request.setRequestType(requestType);
+        request.setUrgency(urgency);
+        request.setRiskAlertId(riskAlert == null ? null : riskAlert.getId());
+        request.setSummaryId(summaryId);
         request.setStatus("pending");
+        LocalDateTime now = LocalDateTime.now();
+        request.setCreatedAt(now);
+        request.setUpdatedAt(now);
         helpRequestMapper.insert(request);
         for (String type : types) {
             Authorization auth = new Authorization();
@@ -388,55 +438,423 @@ public class PatientService {
             authorizationMapper.insert(auth);
         }
         if (riskAlert != null) {
-            riskService.markHelpRequested(riskAlert, request.getId(), LocalDateTime.now());
+            riskService.markHelpRequested(riskAlert, request.getId(), now);
         }
         return requestMap(request);
     }
 
+    /**
+     * 模块6：撤回申请改为 withdrawn 状态，保留申请与授权记录用于审计，不再物理删除。
+     * 关联风险预警回到“待处理”，患者后续可重新发起求助。
+     */
     @Transactional(rollbackFor = Exception.class)
-    public void withdrawRequest(Long userId, Long requestId) {
+    public Map<String, Object> withdrawRequest(Long userId, Long requestId) {
         Patient patient = requirePatient(userId);
         HelpRequest request = helpRequestMapper.selectById(requestId);
         if (request == null || !request.getPatientId().equals(patient.getId())) {
-            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "申请不存在");
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "求助申请不存在");
         }
         if (!"pending".equals(request.getStatus())) {
-            throw new BusinessException(ResultCode.CONFLICT.getCode(), "仅待处理的申请可以撤回");
+            throw new BusinessException(ResultCode.CONFLICT.getCode(),
+                    "申请状态已变化，仅待处理的申请可以撤回，请刷新后重试");
         }
-        // 关联的风险预警从“已求助”回到“待处理”
+        LocalDateTime now = LocalDateTime.now();
+        int updated = helpRequestMapper.update(null, new LambdaUpdateWrapper<HelpRequest>()
+                .eq(HelpRequest::getId, requestId)
+                .eq(HelpRequest::getStatus, "pending")
+                .set(HelpRequest::getStatus, "withdrawn")
+                .set(HelpRequest::getWithdrawnAt, now)
+                .set(HelpRequest::getUpdatedAt, now));
+        if (updated == 0) {
+            throw new BusinessException(ResultCode.CONFLICT.getCode(),
+                    "申请状态已变化，仅待处理的申请可以撤回，请刷新后重试");
+        }
+        request.setStatus("withdrawn");
+        request.setWithdrawnAt(now);
+        request.setUpdatedAt(now);
         riskService.revertHelpRequest(requestId);
-        authorizationMapper.delete(new LambdaQueryWrapper<Authorization>().eq(Authorization::getRequestId, requestId));
-        helpRequestMapper.deleteById(requestId);
+        HelpRequest saved = helpRequestMapper.selectById(requestId);
+        return requestMap(saved == null ? request : saved);
     }
 
+    /**
+     * 模块6：调整可选授权（exercise/discomfort/ai_summary）。
+     * 仅待处理/服务中可以调整；撤销写入 revoked_at 保留审计，重新授权复用原行；basic 默认且不可撤销。
+     */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateAuthorizations(Long userId, Long requestId, List<String> authTypes) {
+        Patient patient = requirePatient(userId);
+        HelpRequest request = helpRequestMapper.selectById(requestId);
+        if (request == null || !request.getPatientId().equals(patient.getId())) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "求助申请不存在");
+        }
+        if (!"pending".equals(request.getStatus()) && !"serving".equals(request.getStatus())) {
+            throw new BusinessException(ResultCode.CONFLICT.getCode(), "仅待处理或服务中的申请可以调整授权");
+        }
+        Set<String> requested = new LinkedHashSet<>();
+        if (authTypes != null) {
+            for (String t : authTypes) {
+                if (t == null || t.isBlank() || "basic".equals(t)) {
+                    continue;
+                }
+                if (!AUTH_TYPES.contains(t)) {
+                    throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的授权类型：" + t);
+                }
+                requested.add(t);
+            }
+        }
+        List<Authorization> rows = authRows(requestId);
+        Map<String, Authorization> byType = new LinkedHashMap<>();
+        for (Authorization row : rows) {
+            if (row.getAuthType() != null) {
+                byType.putIfAbsent(row.getAuthType(), row);
+            }
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (!byType.containsKey("basic")) {
+            Authorization basic = new Authorization();
+            basic.setRequestId(requestId);
+            basic.setAuthType("basic");
+            authorizationMapper.insert(basic);
+        }
+        for (String type : OPTIONAL_AUTH_TYPES) {
+            Authorization existing = byType.get(type);
+            boolean selected = requested.contains(type);
+            if (selected) {
+                if (existing == null) {
+                    Authorization auth = new Authorization();
+                    auth.setRequestId(requestId);
+                    auth.setAuthType(type);
+                    authorizationMapper.insert(auth);
+                } else if (existing.getRevokedAt() != null) {
+                    authorizationMapper.update(null, new LambdaUpdateWrapper<Authorization>()
+                            .eq(Authorization::getId, existing.getId())
+                            .set(Authorization::getRevokedAt, null));
+                }
+            } else if (existing != null && existing.getRevokedAt() == null) {
+                authorizationMapper.update(null, new LambdaUpdateWrapper<Authorization>()
+                        .eq(Authorization::getId, existing.getId())
+                        .set(Authorization::getRevokedAt, now));
+            }
+        }
+        List<String> activeTypes = new ArrayList<>();
+        activeTypes.add("basic");
+        for (String type : OPTIONAL_AUTH_TYPES) {
+            if (requested.contains(type)) {
+                activeTypes.add(type);
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("requestId", requestId);
+        result.put("authTypes", activeTypes);
+        result.put("authScope", BizConstants.joinAuthScope(activeTypes));
+        result.put("authItems", authItemsOf(requestId));
+        result.put("authEditable", "pending".equals(request.getStatus()) || "serving".equals(request.getStatus()));
+        result.put("authRuleText", AUTH_RULE_TEXT);
+        result.put("updatedAt", now);
+        return result;
+    }
+
+    /**
+     * 模块6：求助详情（患者端唯一主入口）。
+     * 汇总状态进度、问题描述、康复档案摘要、授权范围、关联风险/记录/总结、指导建议版本与处理结果；
+     * 聊天消息由现有聊天接口按 requestId 读取，详情仅提供服务状态与下一步动作。
+     */
+    public Map<String, Object> requestDetail(Long userId, Long requestId) {
+        Patient patient = requirePatient(userId);
+        HelpRequest request = helpRequestMapper.selectById(requestId);
+        if (request == null || !request.getPatientId().equals(patient.getId())) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "求助申请不存在");
+        }
+        Map<String, Object> detail = new LinkedHashMap<>(requestMap(request));
+        Guidance latest = latestGuidanceOf(requestId);
+        detail.put("latestGuidance", latest == null ? null : guidanceMap(latest, request));
+        detail.put("guidanceVersions", guidanceVersionsOf(requestId, request));
+        detail.put("authItems", authItemsOf(requestId));
+        detail.put("authEditable", "pending".equals(request.getStatus()) || "serving".equals(request.getStatus()));
+        detail.put("authRuleText", AUTH_RULE_TEXT);
+        detail.put("availableActions", availableActions(request.getStatus()));
+        detail.put("statusHint", statusHint(request.getStatus()));
+
+        RiskAlert alert = linkedRiskAlert(request);
+        detail.put("riskAlert", alert == null ? null : riskBrief(alert));
+        StageSummary summary = request.getSummaryId() == null ? null : stageSummaryMapper.selectById(request.getSummaryId());
+        detail.put("linkedSummary", summary == null || !patient.getId().equals(summary.getPatientId())
+                ? null : linkedSummaryBrief(summary));
+        detail.put("records", patientRequestRecords(request));
+        detail.put("chatAvailable", "serving".equals(request.getStatus()) || "completed".equals(request.getStatus()));
+        detail.put("chatReadOnly", "completed".equals(request.getStatus()));
+        return detail;
+    }
+
+    /** 仅统计当前有效（未撤销）的授权，按固定顺序展示并强制包含不可撤销的 basic */
     private List<String> authTypesOf(Long requestId) {
-        return authorizationMapper.selectList(new LambdaQueryWrapper<Authorization>()
-                        .eq(Authorization::getRequestId, requestId)).stream()
-                .map(Authorization::getAuthType).collect(Collectors.toList());
+        Set<String> active = new LinkedHashSet<>();
+        active.add("basic");
+        for (Authorization row : authRows(requestId)) {
+            if (row.getAuthType() != null && row.getRevokedAt() == null) {
+                active.add(row.getAuthType());
+            }
+        }
+        List<String> result = new ArrayList<>();
+        for (String type : AUTH_ORDER) {
+            if (active.contains(type)) {
+                result.add(type);
+            }
+        }
+        return result;
+    }
+
+    private List<Authorization> authRows(Long requestId) {
+        List<Authorization> rows = authorizationMapper.selectList(new LambdaQueryWrapper<Authorization>()
+                .eq(Authorization::getRequestId, requestId).orderByAsc(Authorization::getId));
+        return rows == null ? new ArrayList<>() : rows;
+    }
+
+    private List<Map<String, Object>> authItemsOf(Long requestId) {
+        List<Authorization> rows = authRows(requestId);
+        Map<String, Authorization> active = new LinkedHashMap<>();
+        Map<String, Authorization> latest = new LinkedHashMap<>();
+        for (Authorization row : rows) {
+            if (row.getAuthType() == null) {
+                continue;
+            }
+            latest.put(row.getAuthType(), row);
+            if (row.getRevokedAt() == null) {
+                active.put(row.getAuthType(), row);
+            }
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (String type : AUTH_ORDER) {
+            boolean basic = "basic".equals(type);
+            boolean isActive = basic || active.containsKey(type);
+            Authorization last = latest.get(type);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("authType", type);
+            item.put("authText", BizConstants.authText(type));
+            item.put("active", isActive);
+            item.put("revocable", !basic);
+            item.put("revokedAt", isActive || last == null ? null : last.getRevokedAt());
+            items.add(item);
+        }
+        return items;
+    }
+
+    private Guidance latestGuidanceOf(Long requestId) {
+        return guidanceMapper.selectOne(new LambdaQueryWrapper<Guidance>()
+                .eq(Guidance::getRequestId, requestId)
+                .orderByDesc(Guidance::getVersionNo)
+                .orderByDesc(Guidance::getId)
+                .last("LIMIT 1"));
+    }
+
+    private Map<String, Object> guidanceMap(Guidance g, HelpRequest request) {
+        Therapist therapist = therapistMapper.selectById(g.getTherapistId() != null
+                ? g.getTherapistId() : request.getTherapistId());
+        User tUser = therapist == null ? null : userMapper.selectById(therapist.getUserId());
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", g.getId());
+        m.put("requestId", g.getRequestId());
+        m.put("versionNo", g.getVersionNo() == null ? 1 : g.getVersionNo());
+        m.put("content", g.getContent());
+        m.put("therapistId", g.getTherapistId());
+        m.put("therapistName", tUser == null ? "康复师" : tUser.getRealName());
+        m.put("therapistTitle", therapist == null || therapist.getTitle() == null ? "" : therapist.getTitle());
+        m.put("createdAt", g.getCreatedAt());
+        m.put("updatedAt", g.getUpdatedAt() != null ? g.getUpdatedAt() : g.getCreatedAt());
+        return m;
+    }
+
+    private List<Map<String, Object>> guidanceVersionsOf(Long requestId, HelpRequest request) {
+        List<Guidance> rows = guidanceMapper.selectList(new LambdaQueryWrapper<Guidance>()
+                .eq(Guidance::getRequestId, requestId)
+                .orderByDesc(Guidance::getVersionNo)
+                .orderByDesc(Guidance::getId));
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (rows == null) {
+            return result;
+        }
+        for (Guidance g : rows) {
+            result.add(guidanceMap(g, request));
+        }
+        return result;
+    }
+
+    private List<String> availableActions(String status) {
+        if ("pending".equals(status)) {
+            return List.of("withdraw");
+        }
+        if ("serving".equals(status)) {
+            return List.of("chat", "adjust_auth");
+        }
+        if ("completed".equals(status)) {
+            return List.of("view_result", "re_request");
+        }
+        if ("rejected".equals(status)) {
+            return List.of("choose_other_therapist");
+        }
+        if ("withdrawn".equals(status)) {
+            return List.of("re_request");
+        }
+        return new ArrayList<>();
+    }
+
+    private String statusHint(String status) {
+        if ("pending".equals(status)) {
+            return "申请已提交，等待康复师受理；受理前可撤回申请或调整授权范围。";
+        }
+        if ("serving".equals(status)) {
+            return "康复师已受理，可在本页在线沟通并查看指导建议；服务中可调整可选授权。";
+        }
+        if ("completed".equals(status)) {
+            return "服务已完成，可查看处理结果与指导建议，聊天记录保留为只读；如需继续咨询可再次求助。";
+        }
+        if ("rejected".equals(status)) {
+            return "申请未通过，可查看拒绝原因并选择其他康复师重新提交。";
+        }
+        if ("withdrawn".equals(status)) {
+            return "申请已撤回（保留记录用于审计），如需继续咨询可重新发起求助。";
+        }
+        return "";
+    }
+
+    private RiskAlert linkedRiskAlert(HelpRequest request) {
+        Map<Long, RiskAlert> index = riskService.alertsByHelpRequests(List.of(request.getId()));
+        if (index != null) {
+            RiskAlert alert = index.get(request.getId());
+            if (alert != null) {
+                return alert;
+            }
+        }
+        return request.getRiskAlertId() == null ? null
+                : riskService.alertById(request.getPatientId(), request.getRiskAlertId());
+    }
+
+    private Map<String, Object> riskBrief(RiskAlert alert) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", alert.getId());
+        m.put("sourceType", alert.getSourceType());
+        m.put("sourceTypeText", BizConstants.riskSourceText(alert.getSourceType()));
+        m.put("sourceId", alert.getSourceId());
+        m.put("sourceSummary", alert.getSourceSummary());
+        m.put("riskLevel", alert.getRiskLevel());
+        m.put("riskLevelText", BizConstants.riskLevelText(alert.getRiskLevel()));
+        m.put("message", alert.getMessage());
+        m.put("suggestion", alert.getSuggestion());
+        m.put("status", alert.getStatus());
+        m.put("statusText", BizConstants.riskStatusText(alert.getStatus()));
+        m.put("createdAt", alert.getCreatedAt());
+        return m;
+    }
+
+    private Map<String, Object> linkedSummaryBrief(StageSummary s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", s.getId());
+        m.put("periodDays", s.getPeriodDays());
+        m.put("periodStart", s.getPeriodStart());
+        m.put("periodEnd", s.getPeriodEnd());
+        m.put("riskLevel", s.getRiskLevel());
+        m.put("riskLevelText", summaryRiskLevelText(s.getRiskLevel()));
+        m.put("generatedType", s.getGeneratedType());
+        m.put("generatedTypeText", SUMMARY_GENERATED_TYPE.equals(s.getGeneratedType()) ? "规则统计生成" : "旧版总结");
+        m.put("status", s.getStatus() == null ? SUMMARY_STATUS_ACTIVE : s.getStatus());
+        m.put("recordCount", s.getRecordCount());
+        m.put("contentPreview", truncateText(s.getContent(), 300));
+        m.put("updatedAt", s.getUpdatedAt());
+        m.put("createdAt", s.getCreatedAt());
+        return m;
+    }
+
+    private Map<String, Object> patientRequestRecords(HelpRequest request) {
+        LocalDateTime created = request.getCreatedAt() == null ? LocalDateTime.now() : request.getCreatedAt();
+        LocalDateTime from = created.minusDays(30);
+        LocalDateTime to = "completed".equals(request.getStatus()) && request.getCompletedAt() != null
+                ? request.getCompletedAt() : LocalDateTime.now();
+        List<ExerciseRecord> exercises = exerciseRecordMapper.selectList(new LambdaQueryWrapper<ExerciseRecord>()
+                .eq(ExerciseRecord::getPatientId, request.getPatientId())
+                .ge(ExerciseRecord::getExerciseDate, from.toLocalDate())
+                .le(ExerciseRecord::getExerciseDate, to.toLocalDate())
+                .le(ExerciseRecord::getCreatedAt, to)
+                .orderByDesc(ExerciseRecord::getExerciseDate)
+                .orderByDesc(ExerciseRecord::getId));
+        List<DiscomfortRecord> discomforts = discomfortRecordMapper.selectList(new LambdaQueryWrapper<DiscomfortRecord>()
+                .eq(DiscomfortRecord::getPatientId, request.getPatientId())
+                .ge(DiscomfortRecord::getOccurTime, from)
+                .le(DiscomfortRecord::getOccurTime, to)
+                .le(DiscomfortRecord::getCreatedAt, to)
+                .orderByDesc(DiscomfortRecord::getOccurTime)
+                .orderByDesc(DiscomfortRecord::getId));
+        List<ExerciseRecord> exList = exercises == null ? new ArrayList<>() : exercises;
+        List<DiscomfortRecord> disList = discomforts == null ? new ArrayList<>() : discomforts;
+        List<Map<String, Object>> exItems = new ArrayList<>();
+        for (ExerciseRecord e : exList) {
+            if (exItems.size() >= 10) {
+                break;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", e.getId());
+            item.put("exerciseDate", e.getExerciseDate());
+            item.put("exerciseType", rehabRecordSupport.exerciseDisplay(e));
+            item.put("duration", e.getDuration());
+            item.put("painAfter", e.getPainAfter());
+            item.put("completionStatusText", rehabRecordSupport.textOf(RehabRecordSupport.DICT_COMPLETION, e.getCompletionStatus()));
+            exItems.add(item);
+        }
+        List<Map<String, Object>> disItems = new ArrayList<>();
+        for (DiscomfortRecord d : disList) {
+            if (disItems.size() >= 10) {
+                break;
+            }
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", d.getId());
+            item.put("occurTime", d.getOccurTime());
+            item.put("bodyPart", rehabRecordSupport.bodyPartDisplay(d));
+            item.put("severityText", rehabRecordSupport.textOf(RehabRecordSupport.DICT_SEVERITY, d.getSeverity()));
+            item.put("painScore", d.getPainScore());
+            item.put("description", d.getDescription());
+            disItems.add(item);
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("windowStart", from);
+        m.put("windowEnd", to);
+        m.put("exerciseCount", exList.size());
+        m.put("discomfortCount", disList.size());
+        m.put("exercises", exItems);
+        m.put("discomforts", disItems);
+        return m;
     }
 
     private Map<String, Object> requestMap(HelpRequest r) {
         Therapist therapist = therapistMapper.selectById(r.getTherapistId());
         User tUser = therapist == null ? null : userMapper.selectById(therapist.getUserId());
         List<String> types = authTypesOf(r.getId());
-        Guidance guidance = guidanceMapper.selectOne(new LambdaQueryWrapper<Guidance>()
-                .eq(Guidance::getRequestId, r.getId()).last("LIMIT 1"));
+        Guidance guidance = latestGuidanceOf(r.getId());
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", r.getId());
         m.put("therapistId", r.getTherapistId());
         m.put("therapistName", tUser == null ? "未知康复师" : tUser.getRealName());
         m.put("therapistTitle", therapist == null ? "" : therapist.getTitle());
         m.put("description", r.getDescription());
+        m.put("requestType", r.getRequestType() == null ? "other" : r.getRequestType());
+        m.put("requestTypeText", BizConstants.requestTypeText(r.getRequestType() == null ? "other" : r.getRequestType()));
+        m.put("urgency", r.getUrgency() == null ? "normal" : r.getUrgency());
+        m.put("urgencyText", BizConstants.urgencyText(r.getUrgency() == null ? "normal" : r.getUrgency()));
+        m.put("riskAlertId", r.getRiskAlertId());
+        m.put("summaryId", r.getSummaryId());
         m.put("status", r.getStatus());
         m.put("statusText", BizConstants.statusText(r.getStatus()));
+        m.put("statusHint", statusHint(r.getStatus()));
         m.put("rejectReason", r.getRejectReason());
         m.put("authTypes", types);
         m.put("authScope", BizConstants.joinAuthScope(types));
         m.put("createdAt", r.getCreatedAt());
         m.put("acceptedAt", r.getAcceptedAt());
         m.put("completedAt", r.getCompletedAt());
+        m.put("withdrawnAt", r.getWithdrawnAt());
         m.put("guidance", guidance == null ? null : guidance.getContent());
-        m.put("guidanceUpdatedAt", guidance == null ? null : guidance.getUpdatedAt());
+        m.put("guidanceVersion", guidance == null ? null : (guidance.getVersionNo() == null ? 1 : guidance.getVersionNo()));
+        m.put("guidanceUpdatedAt", guidance == null ? null
+                : (guidance.getUpdatedAt() != null ? guidance.getUpdatedAt() : guidance.getCreatedAt()));
         Patient patient = patientMapper.selectById(r.getPatientId());
         m.put("rehabSummary", rehabProfileSupport.rehabSummary(patient));
         m.put("rehabCompleted", rehabProfileSupport.isCoreComplete(patient));
@@ -689,10 +1107,14 @@ public class PatientService {
         return result;
     }
 
+    /**
+     * 模块6：阶段总结只引用最新一条指导摘要，并携带 requestId 供前端链接到“求助详情”查看完整指导与历史版本，
+     * 不再在总结中重复承载完整指导列表。
+     */
     private List<Map<String, Object>> loadQualifyingGuidances(Long patientId, LocalDate start, LocalDate end) {
         List<HelpRequest> requests = helpRequestMapper.selectList(new LambdaQueryWrapper<HelpRequest>()
                 .eq(HelpRequest::getPatientId, patientId)
-                .ne(HelpRequest::getStatus, "rejected")
+                .in(HelpRequest::getStatus, "serving", "completed")
                 .orderByDesc(HelpRequest::getCreatedAt)
                 .orderByDesc(HelpRequest::getId));
         List<Map<String, Object>> result = new ArrayList<>();
@@ -701,13 +1123,16 @@ public class PatientService {
         }
         for (HelpRequest request : requests) {
             Guidance guidance = guidanceMapper.selectOne(new LambdaQueryWrapper<Guidance>()
-                    .eq(Guidance::getRequestId, request.getId()).last("LIMIT 1"));
+                    .eq(Guidance::getRequestId, request.getId())
+                    .orderByDesc(Guidance::getVersionNo)
+                    .orderByDesc(Guidance::getId)
+                    .last("LIMIT 1"));
             if (guidance == null || guidance.getContent() == null || guidance.getContent().isBlank()) {
                 continue;
             }
             LocalDateTime when = guidance.getUpdatedAt() != null ? guidance.getUpdatedAt() : guidance.getCreatedAt();
             boolean inPeriod = when != null && !when.toLocalDate().isBefore(start) && !when.toLocalDate().isAfter(end);
-            boolean currentActive = "serving".equals(request.getStatus()) || "accepted".equals(request.getStatus());
+            boolean currentActive = "serving".equals(request.getStatus());
             if (!inPeriod && !currentActive) {
                 continue;
             }
@@ -717,6 +1142,7 @@ public class PatientService {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("guidanceId", guidance.getId());
             item.put("requestId", request.getId());
+            item.put("versionNo", guidance.getVersionNo() == null ? 1 : guidance.getVersionNo());
             item.put("requestStatus", request.getStatus());
             item.put("requestStatusText", BizConstants.statusText(request.getStatus()));
             item.put("therapistName", therapistUser == null ? "康复师" : therapistUser.getRealName());
@@ -730,6 +1156,9 @@ public class PatientService {
             result.add(item);
         }
         result.sort((a, b) -> String.valueOf(b.get("updatedAt")).compareTo(String.valueOf(a.get("updatedAt"))));
+        if (result.size() > 1) {
+            return new ArrayList<>(result.subList(0, 1));
+        }
         return result;
     }
 
@@ -1138,25 +1567,21 @@ public class PatientService {
         if (guidances.isEmpty()) {
             sb.append("本周期内暂无康复师指导建议，当前也没有生效中的康复师建议。");
         } else {
-            int shown = Math.min(guidances.size(), 3);
-            for (int i = 0; i < shown; i++) {
-                Map<String, Object> g = guidances.get(i);
-                sb.append(i + 1).append(". 康复师：").append(valueOr(g.get("therapistName"), "康复师"));
-                String title = strVal(g, "therapistTitle");
-                if (title != null) {
-                    sb.append("（").append(title).append("）");
-                }
-                sb.append("，更新时间：").append(valueOr(g.get("updatedAt"), "时间未记录"))
-                        .append("，").append(valueOr(g.get("scopeText"), "")).append("：")
-                        .append(truncateText(String.valueOf(valueOr(g.get("content"), "")), 260));
-                if (i < shown - 1) {
-                    sb.append("\n");
-                }
+            Map<String, Object> g = guidances.get(0);
+            sb.append("最新指导摘要：康复师：").append(valueOr(g.get("therapistName"), "康复师"));
+            String title = strVal(g, "therapistTitle");
+            if (title != null) {
+                sb.append("（").append(title).append("）");
             }
-            if (guidances.size() > shown) {
-                sb.append("\n（本周期及当前有效建议共 ").append(guidances.size())
-                        .append(" 条，此处仅引用最近 ").append(shown).append(" 条，完整内容请在“我的求助”查看。）");
+            sb.append("，更新时间：").append(valueOr(g.get("updatedAt"), "时间未记录"))
+                    .append("，").append(valueOr(g.get("scopeText"), "")).append("：")
+                    .append(truncateText(String.valueOf(valueOr(g.get("content"), "")), 260));
+            Object requestId = g.get("requestId");
+            sb.append("\n完整指导建议与历史版本请前往“我的求助-求助详情”");
+            if (requestId != null) {
+                sb.append("（申请 #").append(requestId).append("）");
             }
+            sb.append("查看。");
         }
         sb.append("\n\n");
 
@@ -1426,12 +1851,16 @@ public class PatientService {
         Patient patient = requirePatient(userId);
         List<HelpRequest> requests = helpRequestMapper.selectList(new LambdaQueryWrapper<HelpRequest>()
                 .eq(HelpRequest::getPatientId, patient.getId())
-                .ne(HelpRequest::getStatus, "rejected")
-                .orderByDesc(HelpRequest::getCreatedAt));
+                .in(HelpRequest::getStatus, "serving", "completed")
+                .orderByDesc(HelpRequest::getCreatedAt)
+                .orderByDesc(HelpRequest::getId));
         List<Map<String, Object>> result = new ArrayList<>();
         for (HelpRequest r : requests) {
             Guidance g = guidanceMapper.selectOne(new LambdaQueryWrapper<Guidance>()
-                    .eq(Guidance::getRequestId, r.getId()).last("LIMIT 1"));
+                    .eq(Guidance::getRequestId, r.getId())
+                    .orderByDesc(Guidance::getVersionNo)
+                    .orderByDesc(Guidance::getId)
+                    .last("LIMIT 1"));
             if (g == null) {
                 continue;
             }
@@ -1440,10 +1869,11 @@ public class PatientService {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", g.getId());
             m.put("requestId", r.getId());
+            m.put("versionNo", g.getVersionNo() == null ? 1 : g.getVersionNo());
             m.put("therapistName", tUser == null ? "康复师" : tUser.getRealName());
             m.put("therapistTitle", therapist == null ? "" : therapist.getTitle());
             m.put("content", g.getContent());
-            m.put("updatedAt", g.getUpdatedAt());
+            m.put("updatedAt", g.getUpdatedAt() != null ? g.getUpdatedAt() : g.getCreatedAt());
             m.put("requestStatusText", BizConstants.statusText(r.getStatus()));
             result.add(m);
         }

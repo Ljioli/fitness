@@ -34,6 +34,12 @@ public class TherapistController {
         return Result.ok(therapistService.requests(jwtUtil.getCurrentUserId(), status));
     }
 
+    /** 康复师端求助详情（含授权范围与撤销记录、指导建议历史版本） */
+    @GetMapping("/requests/{id}")
+    public Result<Map<String, Object>> requestDetail(@PathVariable Long id) {
+        return Result.ok(therapistService.requestDetail(jwtUtil.getCurrentUserId(), id));
+    }
+
     @PostMapping("/requests/{id}/accept")
     public Result<Map<String, Object>> accept(@PathVariable Long id) {
         return Result.ok(therapistService.accept(jwtUtil.getCurrentUserId(), id), "已受理申请");
@@ -41,7 +47,7 @@ public class TherapistController {
 
     @PostMapping("/requests/{id}/reject")
     public Result<Map<String, Object>> reject(@PathVariable Long id,
-                                              @RequestBody(required = false) RejectRequest request) {
+                                              @Valid @RequestBody(required = false) RejectRequest request) {
         String reason = request == null ? null : request.getReason();
         return Result.ok(therapistService.reject(jwtUtil.getCurrentUserId(), id, reason), "已拒绝申请");
     }

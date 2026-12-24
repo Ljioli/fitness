@@ -7,9 +7,10 @@
       </div>
       <nav class="ws-menu">
         <router-link v-for="m in menus" :key="m.path" :to="m.path"
-          :class="{ active: route.path === m.path }">
+          :class="{ active: route.path === m.path || (m.path === '/therapist/requests' && route.path.startsWith('/therapist/requests/')) }">
           <el-icon><component :is="m.icon" /></el-icon>
           <span>{{ m.title }}</span>
+          <span v-if="m.path === '/therapist/chat' && unreadCount > 0" class="ws-menu-badge">{{ unreadCount > 99 ? '99+' : unreadCount }}</span>
         </router-link>
       </nav>
       <div class="ws-side-foot">本科毕业设计 · 2027届</div>
@@ -32,14 +33,34 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../store/user'
+import { getTherapistChatUnread } from '../api/therapist'
 import { House, Document, UserFilled, ChatDotRound, Files, User } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
 const store = useUserStore()
+const unreadCount = ref(0)
+let unreadTimer = null
+
+async function loadUnread() {
+  if (!store.token) {
+    unreadCount.value = 0
+    return
+  }
+  try {
+    const data = await getTherapistChatUnread()
+    unreadCount.value = Number(data?.unreadCount || 0)
+  } catch (e) {
+    // 角标读取失败保持既有数值
+  }
+}
+
+function refreshUnread() {
+  loadUnread()
+}
 
 const menus = [
   { path: '/therapist/home', title: '工作台', icon: House },
@@ -55,8 +76,17 @@ function logout() {
   router.push('/login')
 }
 
-onMounted(() => { document.body.className = 'theme-therapist' })
-onUnmounted(() => { document.body.className = '' })
+onMounted(() => {
+  document.body.className = 'theme-therapist'
+  window.addEventListener('chat-unread-refresh', refreshUnread)
+  loadUnread()
+  unreadTimer = setInterval(loadUnread, 10000)
+})
+onUnmounted(() => {
+  document.body.className = ''
+  window.removeEventListener('chat-unread-refresh', refreshUnread)
+  if (unreadTimer) clearInterval(unreadTimer)
+})
 </script>
 
 <style>
@@ -72,6 +102,19 @@ onUnmounted(() => { document.body.className = '' })
 .ws-menu a:hover { background: #f5faf7; color: var(--g-dark); }
 .ws-menu a.active { background: var(--g-light); color: var(--g-dark); font-weight: 600; border-left-color: var(--g); }
 .ws-menu .el-icon { font-size: 17px; }
+.ws-menu-badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #d9534f;
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-weight: 600;
+}
 .ws-side-foot { padding: 14px; text-align: center; font-size: 11px; color: var(--text-3); border-top: 1px solid var(--line); }
 .ws-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ws-header { height: 56px; flex-shrink: 0; background: #fff; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; padding: 0 22px; }

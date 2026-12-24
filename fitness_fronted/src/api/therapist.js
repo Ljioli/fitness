@@ -6,6 +6,7 @@ export const getTherapistHome = () => request.get('/therapist/home')
 // ---------- 申请管理 ----------
 export const getTherapistRequests = status =>
   request.get('/therapist/requests', { params: status ? { status } : {} })
+export const getTherapistRequestDetail = id => request.get(`/therapist/requests/${id}`)
 export const acceptTherapistRequest = id => request.post(`/therapist/requests/${id}/accept`)
 export const rejectTherapistRequest = (id, reason) => request.post(`/therapist/requests/${id}/reject`, { reason })
 export const completeTherapistRequest = id => request.post(`/therapist/requests/${id}/complete`)
@@ -30,6 +31,7 @@ export const updateTherapistProfile = data => request.put('/therapist/profile', 
 export const getTherapistSpecialties = () => request.get('/therapist/specialties')
 
 // ---------- 在线沟通 ----------
+export const getTherapistChatUnread = () => request.get('/therapist/chat/unread')
 export const getTherapistChatSessions = () => request.get('/therapist/chat/sessions')
 export const getTherapistChatMessages = requestId => request.get(`/therapist/chat/sessions/${requestId}/messages`)
 export const sendTherapistChatMessage = (requestId, content) =>

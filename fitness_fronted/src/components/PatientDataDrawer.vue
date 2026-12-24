@@ -6,7 +6,16 @@
           <strong>{{ detail.request?.patientName || '患者' }}</strong>
           <el-tag size="small" :type="detail.request?.status === 'completed' ? 'info' : 'success'">{{ detail.request?.statusText }}</el-tag>
         </div>
-        <p class="pd-note">申请 #{{ detail.request?.id }} · 本次授权范围：{{ detail.request?.authScope || '基本资料（含康复档案）' }} · 仅展示本次申请授权的数据（运动/不适记录限近 30 天）</p>
+        <p class="pd-note">
+          申请 #{{ detail.request?.id }} · 当前授权范围：{{ detail.request?.authScope || '基本资料（含康复档案）' }}
+          <template v-if="detail.windowStart && detail.windowEnd">
+            · 数据窗口：{{ fmtDateTime(detail.windowStart) }} 至 {{ fmtDateTime(detail.windowEnd) }}
+          </template>
+        </p>
+        <p v-if="detail.authRuleText" class="pd-rule">{{ detail.authRuleText }}</p>
+        <p v-if="!detail.data?.aiSummaryAuthorized && detail.data?.aiSummaryNotice" class="pd-rule pd-rule--warn">
+          {{ detail.data.aiSummaryNotice }}
+        </p>
 
         <div v-if="detail.data?.basic" class="pd-section">
           <div class="pd-title">基本资料</div>
@@ -48,7 +57,7 @@
         </div>
 
         <div class="pd-section">
-          <div class="pd-title">近 30 天运动记录</div>
+          <div class="pd-title">运动记录 <span class="pd-title-sub">授权窗口内（提交前 30 天至{{ detail.request?.status === 'completed' ? '完成时间' : '当前' }}）</span></div>
           <template v-if="detail.data?.exercises">
             <el-table v-if="detail.data.exercises.length" :data="detail.data.exercises" border size="small">
               <el-table-column prop="exerciseDate" label="日期" width="98" />
@@ -72,13 +81,13 @@
                 </template>
               </el-table-column>
             </el-table>
-            <div v-else class="pd-empty">近 30 天暂无运动记录</div>
+            <div v-else class="pd-empty">授权窗口内暂无运动记录</div>
           </template>
-          <div v-else class="pd-empty pd-not-auth">患者未授权查看运动记录</div>
+          <div v-else class="pd-empty pd-not-auth">患者未授权或已撤销查看运动记录</div>
         </div>
 
         <div class="pd-section">
-          <div class="pd-title">近 30 天不适记录</div>
+          <div class="pd-title">不适记录 <span class="pd-title-sub">授权窗口内（提交前 30 天至{{ detail.request?.status === 'completed' ? '完成时间' : '当前' }}）</span></div>
           <template v-if="detail.data?.discomforts">
             <el-table v-if="detail.data.discomforts.length" :data="detail.data.discomforts" border size="small">
               <el-table-column label="发生时间" width="108">
@@ -107,21 +116,21 @@
                 </template>
               </el-table-column>
             </el-table>
-            <div v-else class="pd-empty">近 30 天暂无不适记录</div>
+            <div v-else class="pd-empty">授权窗口内暂无不适记录</div>
           </template>
-          <div v-else class="pd-empty pd-not-auth">患者未授权查看不适记录</div>
+          <div v-else class="pd-empty pd-not-auth">患者未授权或已撤销查看不适记录</div>
         </div>
 
         <div class="pd-section">
           <div class="pd-title">风险历史</div>
-          <p class="pd-week">仅展示本次申请授权范围内（运动 / 不适记录）产生的风险预警，不含未授权的记录。</p>
+          <p class="pd-week">仅展示本次申请当前仍授权范围内（运动 / 不适记录）且在数据窗口内产生的风险预警，不含未授权记录及服务完成后新增的预警。</p>
           <template v-if="detail.data?.riskHistory">
             <el-button size="small" @click="riskVisible = true">
               查看风险历史（{{ detail.data.riskHistory.length }} 条）
             </el-button>
           </template>
           <div v-else class="pd-empty pd-not-auth">
-            本次申请未授权查看运动或不适记录，无法查看风险历史（仅可查看本次申请授权范围内的数据）
+            当前未授权或已撤销查看运动/不适记录，无法查看风险历史（仅可查看当前有效授权窗口内的数据）
           </div>
         </div>
 
@@ -145,7 +154,7 @@
             </template>
             <div v-else class="pd-empty">患者暂未生成阶段总结</div>
           </template>
-          <div v-else class="pd-empty pd-not-auth">{{ detail.data?.aiSummaryNotice || '患者未授权查看阶段总结' }}</div>
+          <div v-else class="pd-empty pd-not-auth">{{ detail.data?.aiSummaryNotice || '患者未授权或已撤销查看阶段总结' }}</div>
         </div>
 
         <div v-if="detail.request?.description" class="pd-section">
@@ -238,7 +247,10 @@ watch(() => [props.modelValue, props.requestId], async ([open, id]) => {
 .pd-wrap { min-height: 120px; }
 .pd-head { display: flex; align-items: center; gap: 10px; }
 .pd-head strong { font-size: 17px; }
-.pd-note { font-size: 12px; color: var(--text-3); line-height: 1.7; margin: 8px 0 16px; }
+.pd-note { font-size: 12px; color: var(--text-3); line-height: 1.7; margin: 8px 0 6px; }
+.pd-rule { margin-bottom: 8px; padding: 7px 10px; font-size: 11.5px; line-height: 1.65; color: var(--g-dark); background: #f4faf6; border: 1px solid #d5ecdf; }
+.pd-rule--warn { color: #8a5a00; background: #fff7e6; border-color: #f0d39a; }
+.pd-title-sub { margin-left: 4px; font-size: 11px; font-weight: 400; color: var(--text-3); }
 .pd-section { margin-bottom: 20px; }
 .pd-title { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--text); padding-left: 9px; border-left: 3px solid var(--g); margin-bottom: 10px; }
 .pd-title-tag { padding: 1px 7px; border: 1px solid #f0d39a; border-radius: 2px; background: #fff7e6; color: #a66a00; font-size: 10.5px; font-weight: 400; }

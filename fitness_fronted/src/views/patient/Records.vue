@@ -12,7 +12,7 @@
     </div>
 
     <div class="sync-bar">
-      记录同步提醒：您的「运动记录」与「不适记录」将用于阶段总结生成；当您向康复师发起求助申请并授权后，康复师可查看近 30 天对应记录。删除记录将影响阶段总结统计，请谨慎操作。
+      记录同步提醒：您的「运动记录」与「不适记录」将用于阶段总结生成；当您向康复师发起求助申请并授权后，康复师可查看申请提交前 30 天及服务期间持续更新的对应记录（服务完成后不能查看完成后新增的数据，您可随时在求助详情撤销可选授权）。删除记录将影响阶段总结统计，请谨慎操作。
     </div>
 
     <div class="records-layout">
@@ -290,7 +290,7 @@
               :disabled="optionsLoading || !!optionsError"
               @click="submitStandalone"
             >提交不适记录</el-button>
-            <p class="form-note">不适记录将用于阶段总结，并在授权后供康复师查看近 30 天数据。</p>
+            <p class="form-note">不适记录将用于阶段总结，并在授权后供康复师查看申请提交前 30 天及服务期间持续更新的数据。</p>
           </template>
         </div>
       </aside>
@@ -1122,7 +1122,7 @@ async function removeRecord(r) {
   const title = type === 'exercise' ? (r.exerciseType || '运动') : (r.bodyPartText || r.bodyPart || '不适')
   const linkedCount = type === 'exercise' && Array.isArray(r.discomforts) ? r.discomforts.length : 0
   const linkedTip = linkedCount > 0 ? `该运动记录关联的 ${linkedCount} 条不适记录会一并删除；` : ''
-  const content = `${linkedTip}删除后记录将标记为已删除且不再显示，并会影响阶段总结与康复师近 30 天数据的统计口径（已生成的阶段总结不会自动重算，重新生成时将不再计入）。确认删除这条${type === 'exercise' ? '运动' : '不适'}记录「${title}」吗？`
+  const content = `${linkedTip}删除后记录将标记为已删除且不再显示，并会影响阶段总结与康复师授权窗口内数据的统计口径（已生成的阶段总结不会自动重算，重新生成时将不再计入）。确认删除这条${type === 'exercise' ? '运动' : '不适'}记录「${title}」吗？`
   try {
     await ElMessageBox.confirm(content, '删除确认', {
       type: 'warning',

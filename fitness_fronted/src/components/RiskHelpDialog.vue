@@ -61,6 +61,27 @@
           </p>
         </div>
 
+        <div class="rh-block rh-form-row">
+          <div>
+            <div class="rh-block-title">问题类型</div>
+            <el-select v-model="requestType" style="width: 100%" :disabled="submitting">
+              <el-option label="训练疑问" value="training_question" />
+              <el-option label="不适加重" value="discomfort_worsening" />
+              <el-option label="计划调整" value="plan_adjustment" />
+              <el-option label="复诊咨询" value="followup_consultation" />
+              <el-option label="其他" value="other" />
+            </el-select>
+          </div>
+          <div>
+            <div class="rh-block-title">紧急程度</div>
+            <el-select v-model="urgency" style="width: 100%" :disabled="submitting">
+              <el-option label="普通" value="normal" />
+              <el-option label="较急" value="urgent" />
+              <el-option label="紧急" value="emergency" />
+            </el-select>
+          </div>
+        </div>
+
         <div class="rh-block">
           <div class="rh-block-title">
             <span>求助描述</span>
@@ -89,31 +110,44 @@
           <label class="rh-auth-row rh-auth-check">
             <el-checkbox v-model="exerciseAuth" :disabled="submitting" />
             <div class="rh-auth-text">
-              <strong>近 30 天运动记录</strong>
-              <p>允许康复师查阅运动项目、时长、强度、训练前后疼痛与备注，用于评估本次风险</p>
+              <strong>运动记录（提交前 30 天及服务期间持续更新）</strong>
+              <p>允许康复师查阅授权窗口内的运动项目、时长、强度、训练前后疼痛与备注（含本次风险来源记录），用于评估本次风险；可在求助详情随时撤销</p>
             </div>
           </label>
           <label class="rh-auth-row rh-auth-check">
             <el-checkbox v-model="discomfortAuth" :disabled="submitting" />
             <div class="rh-auth-text">
-              <strong>近 30 天不适记录</strong>
-              <p>允许康复师查阅不适部位、程度、疼痛评分与描述，用于评估本次风险</p>
+              <strong>不适记录（提交前 30 天及服务期间持续更新）</strong>
+              <p>允许康复师查阅授权窗口内不适部位、程度、疼痛评分与描述（含本次风险来源记录），用于评估本次风险；可在求助详情随时撤销</p>
             </div>
           </label>
           <label class="rh-auth-row rh-auth-check">
             <el-checkbox v-model="aiSummaryAuth" :disabled="submitting" />
             <div class="rh-auth-text">
               <strong>阶段总结（可选）</strong>
-              <p>允许康复师查看您已生成的阶段总结（统计周期、指标与正文），未生成时为空</p>
+              <p>允许康复师查看您已生成的阶段总结（统计周期、指标与正文），未生成时为空；可在求助详情随时撤销</p>
             </div>
           </label>
+          <p class="rh-auth-rule">
+            授权范围包含申请提交前 30 天及服务期间持续更新的数据；服务完成后康复师默认不能查看完成后新增的数据。撤销仅标记撤销时间并保留授权记录用于审计。
+          </p>
           <label class="rh-confirm">
             <el-checkbox v-model="confirmed" :disabled="submitting" />
             <span>我已确认以上授权范围，同意将本次风险原因、建议与最近记录信息一并提交给所选康复师</span>
           </label>
         </div>
+
+        <div v-if="aiSummaryAuth" class="rh-block">
+          <div class="rh-block-title">关联阶段总结（可选）</div>
+          <el-select v-model="summaryId" clearable placeholder="不关联阶段总结" style="width: 100%" :disabled="submitting">
+            <el-option v-for="s in summaries" :key="s.id"
+              :label="`近 ${s.periodDays} 天 · ${s.periodStart} 至 ${s.periodEnd}`" :value="s.id" />
+          </el-select>
+          <p v-if="!summaries.length" class="rh-hint">暂无可关联的阶段总结，可稍后在“阶段总结”生成。</p>
+        </div>
+
         <p class="rh-foot-note">
-          提交后该风险提醒状态将变为“已求助”；康复师受理前可在“我的求助”撤回。本系统仅做记录分级提示，不提供诊断或处方。
+          提交后该风险提醒状态将变为“已求助”；申请状态变为“待处理”，康复师受理前可在“我的求助”撤回（撤回后状态为“已撤回”，记录保留用于审计）。本系统仅做记录分级提示，不提供诊断或处方。
         </p>
       </template>
     </div>
@@ -133,7 +167,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { getRiskHelpDraft, createHelpRequest } from '../api/patient'
+import { getRiskHelpDraft, getPatientSummaries, createHelpRequest } from '../api/patient'
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
@@ -146,11 +180,19 @@ const loadError = ref('')
 const draft = ref(null)
 const therapistId = ref(null)
 const description = ref('')
+const requestType = ref('discomfort_worsening')
+const urgency = ref('normal')
+const summaryId = ref(null)
+const summaries = ref([])
 const exerciseAuth = ref(true)
 const discomfortAuth = ref(true)
 const aiSummaryAuth = ref(true)
 const confirmed = ref(false)
 const submitting = ref(false)
+
+watch(aiSummaryAuth, (val) => {
+  if (!val) summaryId.value = null
+})
 
 const availableTherapists = computed(() =>
   (draft.value?.therapists || []).filter(t => !t.hasActiveRequest)
@@ -184,6 +226,12 @@ async function loadDraft() {
       therapistId.value = null
     }
     description.value = data.descriptionDraft || ''
+    // 一键求助默认归类为“不适加重”，紧急程度按风险等级默认：高=紧急，中=较急，低=普通
+    requestType.value = 'discomfort_worsening'
+    urgency.value = data.riskLevel === 'high' ? 'emergency' : (data.riskLevel === 'medium' ? 'urgent' : 'normal')
+    getPatientSummaries()
+      .then(list => { summaries.value = Array.isArray(list) ? list : [] })
+      .catch(() => { summaries.value = [] })
   } catch (e) {
     loadError.value = e?.message || '风险求助草稿读取失败，请稍后重试。'
   } finally {
@@ -200,6 +248,10 @@ watch(() => [props.modelValue, props.alertId], ([open, id]) => {
   submitting.value = false
   therapistId.value = null
   description.value = ''
+  requestType.value = 'discomfort_worsening'
+  urgency.value = 'normal'
+  summaryId.value = null
+  summaries.value = []
   loadDraft()
 })
 
@@ -219,8 +271,12 @@ async function submit() {
     await createHelpRequest({
       therapistId: Number(therapistId.value),
       description: desc,
+      requestType: requestType.value,
+      urgency: urgency.value,
+      summaryId: aiSummaryAuth.value && summaryId.value ? Number(summaryId.value) : null,
       authTypes,
       alertId: Number(draft.value.alertId || props.alertId),
+      riskAlertId: Number(draft.value.alertId || props.alertId),
       riskAuthConfirmed: true
     })
     ElMessage.success('求助申请已提交，等待康复师受理')
@@ -269,6 +325,8 @@ async function submit() {
 .rh-auth-text strong { display: block; font-size: 12.5px; color: var(--text); line-height: 1.5; }
 .rh-auth-text p { margin-top: 3px; font-size: 11.5px; line-height: 1.55; color: var(--text-3); word-break: break-word; }
 .rh-auth-fixed { flex-shrink: 0; padding: 2px 8px; font-size: 11px; color: var(--g-dark); background: var(--g-light); border: 1px solid #cfe6d7; white-space: nowrap; }
+.rh-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.rh-auth-rule { margin: 4px 0 8px; padding-top: 8px; border-top: 1px dashed #cfe6d7; font-size: 11px; line-height: 1.6; color: var(--g-dark); }
 .rh-confirm { display: flex; align-items: flex-start; gap: 9px; margin-top: 4px; padding: 10px 12px; background: #fff7e6; border: 1px solid #f0d39a; cursor: pointer; }
 .rh-confirm span { flex: 1; font-size: 12.5px; line-height: 1.6; color: #8a5a00; word-break: break-word; }
 .rh-confirm :deep(.el-checkbox) { height: auto; }

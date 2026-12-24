@@ -122,6 +122,26 @@
     </template>
     <div v-else class="legacy-note">该总结为旧版生成，未保存结构化指标与趋势数据；以下为原始总结正文。</div>
 
+    <div v-if="latestGuidance" class="guidance-card" data-role="latest-guidance">
+      <div class="guidance-head">
+        <strong>最新康复师指导摘要</strong>
+        <span class="guidance-time">
+          第 {{ latestGuidance.versionNo || 1 }} 版 · 更新于 {{ latestGuidance.updatedAt || '时间未记录' }}
+        </span>
+      </div>
+      <p class="guidance-meta">
+        {{ latestGuidance.therapistName || '康复师' }}<template v-if="latestGuidance.therapistTitle">（{{ latestGuidance.therapistTitle }}）</template>
+        <template v-if="latestGuidance.scopeText"> · {{ latestGuidance.scopeText }}</template>
+      </p>
+      <p class="guidance-content">{{ latestGuidance.content }}</p>
+      <div class="guidance-foot">
+        <span>阶段总结仅引用最新一条指导摘要，完整指导与历史版本请前往“我的求助-求助详情”查看。</span>
+        <el-button v-if="latestGuidance.requestId" type="primary" link size="small" @click="openRequestDetail">
+          求助详情（申请 #{{ latestGuidance.requestId }}）→
+        </el-button>
+      </div>
+    </div>
+
     <div class="content-sections" data-role="summary-content">
       <div v-for="(sec, idx) in sections" :key="idx" class="content-section">
         <h3 v-if="sec.title">{{ sec.title }}</h3>
@@ -133,15 +153,27 @@
 
 <script setup>
 import { computed } from 'vue'
+import { useRouter } from 'vue-router'
 
 const props = defineProps({
   summary: { type: Object, default: null }
 })
 
+const router = useRouter()
 const metrics = computed(() => props.summary?.metrics || null)
 const latestDiscomfort = computed(() => metrics.value?.latestDiscomfort || null)
 const latestRisk = computed(() => metrics.value?.latestRiskEvent || null)
 const trend = computed(() => Array.isArray(metrics.value?.trend) ? metrics.value.trend : [])
+const latestGuidance = computed(() => {
+  const list = metrics.value?.guidances
+  return Array.isArray(list) && list.length ? list[0] : null
+})
+
+function openRequestDetail() {
+  if (latestGuidance.value?.requestId) {
+    router.push(`/patient/requests/${latestGuidance.value.requestId}`)
+  }
+}
 
 function num(v) {
   return v == null || Number.isNaN(Number(v)) ? 0 : Number(v)
@@ -412,6 +444,14 @@ const sections = computed(() => {
 .pain-dot { fill: #fff; stroke: #4a78b5; stroke-width: 2; }
 .chart-empty { padding: 16px; text-align: center; font-size: 12px; color: var(--text-3); background: #f8faf9; }
 .legacy-note { padding: 9px 12px; font-size: 12px; line-height: 1.65; color: #8a5a00; background: #fff7e6; border: 1px solid #f0d39a; }
+
+.guidance-card { padding: 12px 14px; background: #f4faf6; border: 1px solid #d5ecdf; border-left: 3px solid var(--g); }
+.guidance-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+.guidance-head strong { font-size: 13px; color: var(--g-dark); }
+.guidance-time { font-size: 11.5px; color: var(--text-3); }
+.guidance-meta { margin-top: 4px; font-size: 11.5px; color: var(--text-2); }
+.guidance-content { margin-top: 6px; font-size: 12.5px; line-height: 1.8; color: var(--text); white-space: pre-wrap; word-break: break-word; }
+.guidance-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; margin-top: 8px; padding-top: 7px; border-top: 1px dashed #cfe6d7; font-size: 11.5px; line-height: 1.6; color: var(--text-3); }
 
 .content-sections { display: flex; flex-direction: column; gap: 10px; }
 .content-section { padding: 10px 12px; background: #f8faf9; border-left: 3px solid var(--g); }

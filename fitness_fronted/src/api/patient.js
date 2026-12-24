@@ -18,9 +18,12 @@ export const getTherapistDetail = id => request.get(`/patient/therapists/${id}`)
 // export const getPatientRiskAlerts = () => request.get('/patient/risk-alerts')
 export const getRiskHelpDraft = id => request.get(`/patient/risk-alerts/${id}/help-draft`)
 
-// ---------- 求助申请 ----------
-export const getPatientRequests = () => request.get('/patient/requests')
+// ---------- 求助申请（模块6：求助详情为唯一主入口） ----------
+export const getPatientRequests = params => request.get('/patient/requests', { params })
+export const getPatientRequestDetail = id => request.get(`/patient/requests/${id}`)
 export const createHelpRequest = data => request.post('/patient/requests', data)
+export const updatePatientRequestAuthorizations = (id, authTypes) =>
+  request.put(`/patient/requests/${id}/authorizations`, { authTypes })
 export const withdrawHelpRequest = id => request.delete(`/patient/requests/${id}`)
 
 // ---------- 康复记录 ----------
@@ -51,6 +54,7 @@ export const getKnowledgeCategories = () => request.get('/patient/knowledge/cate
 export const getKnowledgeDetail = id => request.get(`/patient/knowledge/${id}`)
 
 // ---------- 在线沟通 ----------
+export const getPatientChatUnread = () => request.get('/patient/chat/unread')
 export const getPatientChatSessions = () => request.get('/patient/chat/sessions')
 export const getPatientChatMessages = requestId => request.get(`/patient/chat/sessions/${requestId}/messages`)
 export const sendPatientChatMessage = (requestId, content) =>

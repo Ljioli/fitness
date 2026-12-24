@@ -27,6 +27,11 @@ public class TherapistChatController {
         return Result.ok(chatService.sessions(jwtUtil.getCurrentUserId(), "therapist"));
     }
 
+    @GetMapping("/unread")
+    public Result<Map<String, Object>> unread() {
+        return Result.ok(chatService.unreadCount(jwtUtil.getCurrentUserId(), "therapist"));
+    }
+
     @GetMapping("/sessions/{requestId}/messages")
     public Result<Map<String, Object>> messages(@PathVariable Long requestId) {
         return Result.ok(chatService.messages(jwtUtil.getCurrentUserId(), "therapist", requestId));

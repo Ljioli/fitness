@@ -72,7 +72,10 @@
         <div class="card-title">快捷入口</div>
         <div class="entry-list">
           <button v-for="e in entries" :key="e.title" @click="$router.push(e.path)">
-            <span>{{ e.title }}</span><i>→</i>
+            <span>
+              {{ e.title }}
+              <em v-if="e.badge" class="unread-tag">{{ e.badge }}</em>
+            </span><i>→</i>
           </button>
         </div>
         <div class="demo-tip">康复师只能查看本次申请授权范围内的患者资料；服务完成后会话转为只读。</div>
@@ -84,14 +87,15 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useUserStore } from '../../store/user'
-import { getTherapistHome } from '../../api/therapist'
+import { getTherapistHome, getTherapistChatUnread } from '../../api/therapist'
 import { fmtDateTime } from '../../utils/format'
 
 const store = useUserStore()
 const loading = ref(true)
-const stats = ref({ pending: 0, serving: 0, completed: 0, rejected: 0, patients: 0, total: 0, riskOpen: 0, riskHigh: 0 })
+const stats = ref({ pending: 0, serving: 0, completed: 0, rejected: 0, withdrawn: 0, patients: 0, total: 0, riskOpen: 0, riskHigh: 0 })
 const pending = ref([])
 const riskList = ref([])
+const chatUnread = ref(0)
 
 const statsList = computed(() => [
   { label: '待处理申请', value: stats.value.pending },
@@ -101,12 +105,12 @@ const statsList = computed(() => [
   { label: '风险待办', value: stats.value.riskOpen },
   { label: '其中高风险', value: stats.value.riskHigh }
 ])
-const entries = [
+const entries = computed(() => [
   { title: '查看服务中患者', path: '/therapist/patients' },
-  { title: '进入在线沟通', path: '/therapist/chat' },
+  { title: '进入在线沟通', path: '/therapist/chat', badge: chatUnread.value > 0 ? `${chatUnread.value > 99 ? '99+' : chatUnread.value} 条未读` : '' },
   { title: '查看历史服务记录', path: '/therapist/history' },
   { title: '个人资料维护', path: '/therapist/profile' }
-]
+])
 
 async function load() {
   loading.value = true
@@ -120,6 +124,12 @@ async function load() {
     // 错误提示由拦截器统一处理
   } finally {
     loading.value = false
+  }
+  try {
+    const unread = await getTherapistChatUnread()
+    chatUnread.value = Number(unread?.unreadCount || 0)
+  } catch (e) {
+    // 未读数读取失败不影响工作台
   }
 }
 
@@ -142,6 +152,7 @@ onMounted(load)
 .entry-list button:last-child { border-bottom: 0; }
 .entry-list button:hover { background: var(--g-light); color: var(--g-dark); }
 .entry-list i { font-style: normal; color: var(--g); }
+.unread-tag { font-style: normal; margin-left: 6px; padding: 1px 7px; border-radius: 9px; background: #d9534f; color: #fff; font-size: 11px; }
 .demo-tip { margin-top: 14px; font-size: 12px; color: var(--text-3); line-height: 1.7; }
 .risk-panel { margin-bottom: 16px; }
 .risk-tag { display: inline-block; padding: 1px 8px; font-size: 11px; font-weight: 600; border: 1px solid transparent; border-radius: 3px; white-space: nowrap; }

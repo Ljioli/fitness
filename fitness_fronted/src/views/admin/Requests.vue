@@ -8,6 +8,7 @@
           <el-option label="服务中" value="serving" />
           <el-option label="已完成" value="completed" />
           <el-option label="已拒绝" value="rejected" />
+          <el-option label="已撤回" value="withdrawn" />
         </el-select>
         <el-button type="primary" @click="load">查询</el-button>
         <span class="toolbar-tip">共 {{ list.length }} 条求助申请</span>
@@ -16,6 +17,12 @@
         <el-table-column prop="id" label="申请ID" width="76" />
         <el-table-column prop="patientName" label="患者" width="96" />
         <el-table-column prop="therapistName" label="康复师" width="96" />
+        <el-table-column label="类型 / 紧急程度" width="128">
+          <template #default="{ row }">
+            <div>{{ row.requestTypeText || '其他' }}</div>
+            <span class="urgency-tag" :class="row.urgency">{{ row.urgencyText || '普通' }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="description" label="求助描述" min-width="200" show-overflow-tooltip />
         <el-table-column prop="authScope" label="授权范围" width="180" show-overflow-tooltip />
         <el-table-column label="状态" width="86">
@@ -31,6 +38,9 @@
         </el-table-column>
         <el-table-column label="完成时间" width="150">
           <template #default="{ row }">{{ fmtDateTime(row.completedAt) || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="撤回时间" width="150">
+          <template #default="{ row }">{{ fmtDateTime(row.withdrawnAt) || '—' }}</template>
         </el-table-column>
         <el-table-column prop="rejectReason" label="拒绝原因" min-width="140" show-overflow-tooltip>
           <template #default="{ row }">{{ row.rejectReason || '—' }}</template>
@@ -52,8 +62,9 @@ const list = ref([])
 
 function statusType(s) {
   if (s === 'pending') return 'warning'
-  if (s === 'serving' || s === 'accepted') return 'success'
+  if (s === 'serving') return 'success'
   if (s === 'rejected') return 'danger'
+  if (s === 'completed') return ''
   return 'info'
 }
 
@@ -74,4 +85,7 @@ onMounted(load)
 <style scoped>
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .toolbar-tip { font-size: 12px; color: var(--text-3); }
+.urgency-tag { display: inline-block; margin-top: 2px; padding: 0 6px; font-size: 11px; line-height: 1.6; border: 1px solid var(--line); border-radius: 3px; color: var(--text-2); background: #f7f9f8; }
+.urgency-tag.urgent { color: #a66a00; background: #fff7e6; border-color: #f0d39a; }
+.urgency-tag.emergency { color: #a93226; background: #fbe4e0; border-color: #e9b3ac; }
 </style>
