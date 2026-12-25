@@ -3,9 +3,11 @@ import request from '../utils/request'
 // ---------- 工作台 ----------
 export const getTherapistHome = () => request.get('/therapist/home')
 
-// ---------- 申请管理 ----------
-export const getTherapistRequests = status =>
-  request.get('/therapist/requests', { params: status ? { status } : {} })
+// ---------- 求助处理 ----------
+export const getTherapistRequests = params => {
+  const query = typeof params === 'string' ? (params ? { status: params } : {}) : (params || {})
+  return request.get('/therapist/requests', { params: query })
+}
 export const getTherapistRequestDetail = id => request.get(`/therapist/requests/${id}`)
 export const acceptTherapistRequest = id => request.post(`/therapist/requests/${id}/accept`)
 export const rejectTherapistRequest = (id, reason) => request.post(`/therapist/requests/${id}/reject`, { reason })

@@ -30,8 +30,14 @@ public class TherapistController {
     }
 
     @GetMapping("/requests")
-    public Result<List<Map<String, Object>>> requests(@RequestParam(required = false) String status) {
-        return Result.ok(therapistService.requests(jwtUtil.getCurrentUserId(), status));
+    public Result<List<Map<String, Object>>> requests(@RequestParam(required = false) String status,
+                                                      @RequestParam(required = false) String riskLevel,
+                                                      @RequestParam(required = false) String urgency,
+                                                      @RequestParam(required = false) String sort,
+                                                      @RequestParam(required = false) String dateFrom,
+                                                      @RequestParam(required = false) String dateTo) {
+        return Result.ok(therapistService.requests(jwtUtil.getCurrentUserId(), status, riskLevel,
+                urgency, sort, dateFrom, dateTo));
     }
 
     /** 康复师端求助详情（含授权范围与撤销记录、指导建议历史版本） */

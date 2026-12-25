@@ -5,7 +5,7 @@
         <div class="page-title">工作台</div>
         <p>系统管理与业务概况，当前 {{ stats.pendingAudits }} 项康复师注册申请待审核。</p>
       </div>
-      <el-button type="primary" @click="$router.push('/admin/audit')">前往审核</el-button>
+      <el-button type="primary" @click="$router.push({ path: '/admin/therapists', query: { status: 'pending' } })">前往审核</el-button>
     </div>
 
     <div class="stat-strip">
@@ -26,7 +26,7 @@
           </el-table-column>
           <el-table-column label="操作">
             <template #default>
-              <el-button type="primary" link size="small" @click="$router.push('/admin/audit')">去审核</el-button>
+              <el-button type="primary" link size="small" @click="$router.push({ path: '/admin/therapists', query: { status: 'pending' } })">去审核</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -44,12 +44,12 @@
       <el-descriptions :column="3" size="small" border>
         <el-descriptions-item label="后端技术">Spring Boot 3.2 + MySQL 8</el-descriptions-item>
         <el-descriptions-item label="前端技术">Vue 3 + Element Plus</el-descriptions-item>
-        <el-descriptions-item label="AI 模块">后续阶段接入（占位）</el-descriptions-item>
-        <el-descriptions-item label="数据表">20 张</el-descriptions-item>
+        <el-descriptions-item label="AI 模块">后续阶段接入</el-descriptions-item>
+        <el-descriptions-item label="数据表">21 张</el-descriptions-item>
         <el-descriptions-item label="角色">患者 / 康复师 / 管理员</el-descriptions-item>
         <el-descriptions-item label="数据模式">真实数据库</el-descriptions-item>
       </el-descriptions>
-      <div class="demo-tip">管理员仅维护系统环境与账号、审核康复师注册、管理知识文档与查看业务统计，不查看患者健康隐私与聊天正文。</div>
+      <div class="demo-tip">管理员维护系统环境与账号、审核康复师注册、管理知识文档 / 字典 / 公告、查看业务统计与操作日志，不查看患者健康隐私与聊天正文。</div>
     </div>
   </div>
 </template>
@@ -73,11 +73,12 @@ const statsList = computed(() => [
 ])
 const entries = [
   { title: '用户管理', path: '/admin/users' },
-  { title: '康复师账号', path: '/admin/therapists' },
-  { title: '注册审核', path: '/admin/audit' },
+  { title: '康复师管理', path: '/admin/therapists' },
   { title: '康复知识管理', path: '/admin/knowledge' },
   { title: '求助业务管理', path: '/admin/requests' },
-  { title: 'AI 服务管理', path: '/admin/aiops' }
+  { title: '字典管理', path: '/admin/dicts' },
+  { title: '公告管理', path: '/admin/notices' },
+  { title: '操作日志', path: '/admin/logs' }
 ]
 
 async function load() {

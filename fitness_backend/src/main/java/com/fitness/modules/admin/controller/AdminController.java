@@ -3,8 +3,12 @@ package com.fitness.modules.admin.controller;
 import com.fitness.common.Result;
 import com.fitness.modules.admin.dto.AuditRequest;
 import com.fitness.modules.admin.dto.CreateTherapistRequest;
+import com.fitness.modules.admin.dto.DictRequest;
+import com.fitness.modules.admin.dto.DictUpdateRequest;
+import com.fitness.modules.admin.dto.EnabledRequest;
 import com.fitness.modules.admin.dto.KnowledgeEnabledRequest;
 import com.fitness.modules.admin.dto.KnowledgeRequest;
+import com.fitness.modules.admin.dto.NoticeRequest;
 import com.fitness.modules.admin.dto.ResetPasswordRequest;
 import com.fitness.modules.admin.dto.UserStatusRequest;
 import com.fitness.modules.admin.service.AdminService;
@@ -54,11 +58,18 @@ public class AdminController {
         return Result.ok(data, "密码已重置为 " + data.get("defaultPassword") + "，该用户下次登录需修改密码");
     }
 
-    // ---------- 康复师账号 ----------
+    // ---------- 康复师账号 / 注册审核（合并管理） ----------
     @GetMapping("/therapists")
-    public Result<List<Map<String, Object>>> therapists(@RequestParam(required = false) String auditStatus,
+    public Result<List<Map<String, Object>>> therapists(@RequestParam(required = false) String status,
+                                                        @RequestParam(required = false) String auditStatus,
                                                         @RequestParam(required = false) String keyword) {
-        return Result.ok(adminService.therapists(auditStatus, keyword));
+        String filter = (status == null || status.isBlank()) ? auditStatus : status;
+        return Result.ok(adminService.therapists(filter, keyword));
+    }
+
+    @GetMapping("/therapists/summary")
+    public Result<Map<String, Object>> therapistSummary() {
+        return Result.ok(adminService.therapistSummary());
     }
 
     @PostMapping("/therapists")
@@ -138,15 +149,81 @@ public class AdminController {
         return Result.ok(null, "知识文档已删除");
     }
 
-    // ---------- AI 服务管理（占位） ----------
+    // ---------- AI 服务管理（RAG 未接入，仅保留真实文档状态接口；管理端不展示占位入口） ----------
     @GetMapping("/aiops")
     public Result<Map<String, Object>> aiOps() {
         return Result.ok(adminService.aiOps());
     }
 
+    // ---------- 字典管理 ----------
+    @GetMapping("/dicts/types")
+    public Result<List<Map<String, Object>>> dictTypes() {
+        return Result.ok(adminService.dictTypes());
+    }
+
+    @GetMapping("/dicts")
+    public Result<List<Map<String, Object>>> dicts(@RequestParam(required = false) String dictType,
+                                                   @RequestParam(required = false) String keyword) {
+        return Result.ok(adminService.dicts(dictType, keyword));
+    }
+
+    @PostMapping("/dicts")
+    public Result<Map<String, Object>> createDict(@Valid @RequestBody DictRequest request) {
+        return Result.ok(adminService.createDict(jwtUtil.getCurrentUserId(), request), "字典项已新增");
+    }
+
+    @PutMapping("/dicts/{id}")
+    public Result<Map<String, Object>> updateDict(@PathVariable Long id,
+                                                  @Valid @RequestBody DictUpdateRequest request) {
+        return Result.ok(adminService.updateDict(jwtUtil.getCurrentUserId(), id, request), "字典项已保存");
+    }
+
+    @PutMapping("/dicts/{id}/enabled")
+    public Result<Map<String, Object>> setDictEnabled(@PathVariable Long id,
+                                                      @Valid @RequestBody EnabledRequest request) {
+        Map<String, Object> data = adminService.setDictEnabled(jwtUtil.getCurrentUserId(), id, request.getEnabled());
+        return Result.ok(data, request.getEnabled() == 1 ? "字典项已启用" : "字典项已停用");
+    }
+
+    // ---------- 公告管理 ----------
+    @GetMapping("/notices")
+    public Result<List<Map<String, Object>>> notices(@RequestParam(required = false) String keyword) {
+        return Result.ok(adminService.notices(keyword));
+    }
+
+    @PostMapping("/notices")
+    public Result<Map<String, Object>> createNotice(@Valid @RequestBody NoticeRequest request) {
+        return Result.ok(adminService.createNotice(jwtUtil.getCurrentUserId(), request), "公告已新增");
+    }
+
+    @PutMapping("/notices/{id}")
+    public Result<Map<String, Object>> updateNotice(@PathVariable Long id,
+                                                    @Valid @RequestBody NoticeRequest request) {
+        return Result.ok(adminService.updateNotice(jwtUtil.getCurrentUserId(), id, request), "公告已保存");
+    }
+
+    @PutMapping("/notices/{id}/enabled")
+    public Result<Map<String, Object>> setNoticeEnabled(@PathVariable Long id,
+                                                        @Valid @RequestBody EnabledRequest request) {
+        Map<String, Object> data = adminService.setNoticeEnabled(jwtUtil.getCurrentUserId(), id, request.getEnabled());
+        return Result.ok(data, request.getEnabled() == 1 ? "公告已发布，登录页可见" : "公告已取消发布");
+    }
+
+    @DeleteMapping("/notices/{id}")
+    public Result<Void> deleteNotice(@PathVariable Long id) {
+        adminService.deleteNotice(jwtUtil.getCurrentUserId(), id);
+        return Result.ok(null, "公告已删除");
+    }
+
     // ---------- 操作日志 ----------
     @GetMapping("/logs")
-    public Result<List<Map<String, Object>>> logs() {
-        return Result.ok(adminService.logs());
+    public Result<List<Map<String, Object>>> logs(@RequestParam(required = false) String keyword,
+                                                  @RequestParam(required = false) String operation) {
+        return Result.ok(adminService.logs(keyword, operation));
+    }
+
+    @GetMapping("/logs/operations")
+    public Result<List<String>> logOperations() {
+        return Result.ok(adminService.logOperations());
     }
 }

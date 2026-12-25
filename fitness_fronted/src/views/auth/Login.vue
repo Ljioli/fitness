@@ -42,6 +42,17 @@
           还没有账号？<a @click="$router.push('/register')">注册患者 / 康复师账号</a>
         </div>
 
+        <div v-if="notices.length" class="login-notices">
+          <div class="login-notices-title">系统公告</div>
+          <div v-for="n in notices" :key="n.id" class="login-notice-item">
+            <div class="login-notice-head">
+              <strong>{{ n.title }}</strong>
+              <span>{{ fmtDate(n.createdAt) }}</span>
+            </div>
+            <p>{{ n.content }}</p>
+          </div>
+        </div>
+
         <div class="demo-area">
           <div class="demo-title">体验账号一键登录</div>
           <div class="demo-buttons">
@@ -63,11 +74,14 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '../../store/user'
 import { getPatientProfile } from '../../api/patient'
+import { getPublishedNotices } from '../../api/auth'
+import { fmtDate } from '../../utils/format'
 
 const router = useRouter()
 const store = useUserStore()
 const formRef = ref()
 const loading = ref(false)
+const notices = ref([])
 const form = reactive({ username: '', password: '' })
 const rules = {
   username: [{ required: true, message: '请输入用户名', trigger: 'blur' }],
@@ -113,7 +127,18 @@ function quickLogin(username) {
   doLogin(username, '123456')
 }
 
-onMounted(() => { document.body.className = '' })
+async function loadNotices() {
+  try {
+    notices.value = (await getPublishedNotices()) || []
+  } catch (e) {
+    // 公告读取失败不影响登录
+  }
+}
+
+onMounted(() => {
+  document.body.className = ''
+  loadNotices()
+})
 onUnmounted(() => { document.body.className = '' })
 </script>
 
@@ -138,6 +163,14 @@ onUnmounted(() => { document.body.className = '' })
 .register-line { margin-top: 16px; font-size: 12.5px; color: var(--text-2); }
 .register-line a { color: var(--g); cursor: pointer; margin-left: 4px; }
 .register-line a:hover { text-decoration: underline; }
+.login-notices { margin-top: 16px; padding: 10px 12px; background: #f4faf6; border: 1px solid #d5ecdf; max-height: 150px; overflow-y: auto; }
+.login-notices-title { font-size: 12px; font-weight: 600; color: var(--g-dark); margin-bottom: 6px; }
+.login-notice-item { padding: 6px 0; border-top: 1px dashed #cfe6d7; }
+.login-notice-item:first-of-type { border-top: 0; padding-top: 0; }
+.login-notice-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-2); }
+.login-notice-head strong { color: var(--text); font-weight: 600; word-break: break-word; }
+.login-notice-head span { flex-shrink: 0; font-size: 11px; color: var(--text-3); }
+.login-notice-item p { margin-top: 3px; font-size: 12px; line-height: 1.65; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
 .demo-area { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
 .demo-title { font-size: 13px; color: var(--text-2); margin-bottom: 14px; }
 .demo-buttons { display: flex; gap: 10px; }

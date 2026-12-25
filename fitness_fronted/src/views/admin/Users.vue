@@ -6,7 +6,6 @@
         <el-input v-model="keyword" placeholder="搜索账号、姓名或手机号" clearable style="width:240px" @keyup.enter="load" @clear="load" />
         <el-select v-model="role" placeholder="全部角色" clearable style="width:140px" @change="load">
           <el-option label="患者" value="patient" />
-          <el-option label="康复师" value="therapist" />
           <el-option label="管理员" value="admin" />
         </el-select>
         <el-button type="primary" @click="load">查询</el-button>
@@ -48,7 +47,7 @@
           </template>
         </el-table-column>
       </el-table>
-      <div class="demo-tip">管理员可启用/禁用普通账号、重置密码；禁用后该用户无法登录且已有登录凭证立即失效。重置后用户首次登录需修改密码。管理员账号的状态与密码请在个人中心维护。</div>
+      <div class="demo-tip">本页仅管理患者与管理员账号（康复师账号已统一合并至「康复师管理」，不在此重复展示）。管理员可启用/禁用患者账号、重置密码；禁用后该用户无法登录且已有登录凭证立即失效，重置后首次登录需修改密码。管理员账号的状态与密码请在个人中心维护。</div>
     </div>
   </div>
 </template>

@@ -4,10 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fitness.common.BusinessException;
 import com.fitness.common.ResultCode;
 import com.fitness.entity.Dict;
+import com.fitness.entity.Notice;
 import com.fitness.entity.Patient;
 import com.fitness.entity.Therapist;
 import com.fitness.entity.User;
 import com.fitness.mapper.DictMapper;
+import com.fitness.mapper.NoticeMapper;
 import com.fitness.mapper.PatientMapper;
 import com.fitness.mapper.TherapistMapper;
 import com.fitness.mapper.UserMapper;
@@ -23,6 +25,7 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,6 +42,7 @@ public class AuthServiceImpl implements AuthService {
     private final PatientMapper patientMapper;
     private final TherapistMapper therapistMapper;
     private final DictMapper dictMapper;
+    private final NoticeMapper noticeMapper;
     private final JwtUtil jwtUtil;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
@@ -163,6 +167,28 @@ public class AuthServiceImpl implements AuthService {
                 .orderByAsc(Dict::getSort)).stream().map(Dict::getDictName).toList());
         m.put("genders", List.of("男", "女", "其他"));
         return m;
+    }
+
+    @Override
+    public List<Map<String, Object>> publishedNotices() {
+        List<Notice> list = noticeMapper.selectList(new LambdaQueryWrapper<Notice>()
+                .eq(Notice::getEnabled, 1)
+                .orderByDesc(Notice::getCreatedAt)
+                .orderByDesc(Notice::getId)
+                .last("LIMIT 5"));
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (list == null) {
+            return result;
+        }
+        for (Notice n : list) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", n.getId());
+            m.put("title", n.getTitle());
+            m.put("content", n.getContent());
+            m.put("createdAt", n.getCreatedAt());
+            result.add(m);
+        }
+        return result;
     }
 
     private void checkUsername(String username) {

@@ -35,7 +35,7 @@ import { onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../store/user'
 import {
-  House, User, UserFilled, Document, Reading, Files, Monitor, Lock
+  House, User, UserFilled, Reading, Files, Lock, Collection, Bell, List
 } from '@element-plus/icons-vue'
 
 const route = useRoute()
@@ -45,11 +45,12 @@ const store = useUserStore()
 const menus = [
   { path: '/admin/home', title: '工作台', icon: House },
   { path: '/admin/users', title: '用户管理', icon: User },
-  { path: '/admin/therapists', title: '康复师账号', icon: UserFilled },
-  { path: '/admin/audit', title: '注册审核', icon: Document },
+  { path: '/admin/therapists', title: '康复师管理', icon: UserFilled },
   { path: '/admin/knowledge', title: '康复知识管理', icon: Reading },
   { path: '/admin/requests', title: '求助业务管理', icon: Files },
-  { path: '/admin/aiops', title: 'AI 服务管理', icon: Monitor },
+  { path: '/admin/dicts', title: '字典管理', icon: Collection },
+  { path: '/admin/notices', title: '公告管理', icon: Bell },
+  { path: '/admin/logs', title: '操作日志', icon: List },
   { path: '/change-password', title: '修改登录密码', icon: Lock }
 ]
 

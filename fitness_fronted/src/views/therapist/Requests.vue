@@ -1,16 +1,44 @@
 <template>
   <div>
-    <div class="page-title">求助申请处理</div>
+    <div class="page-title">求助处理</div>
     <div class="page-card">
       <div class="toolbar">
-        <el-select v-model="status" placeholder="全部状态" clearable style="width:160px" @change="load">
+        <el-select v-model="status" placeholder="全部状态" clearable style="width:132px" @change="load">
           <el-option label="待处理" value="pending" />
           <el-option label="服务中" value="serving" />
           <el-option label="已完成" value="completed" />
           <el-option label="已拒绝" value="rejected" />
           <el-option label="已撤回" value="withdrawn" />
         </el-select>
-        <el-button @click="load">刷新</el-button>
+        <el-select v-model="riskLevel" placeholder="全部风险等级" clearable style="width:140px" @change="load">
+          <el-option label="高风险" value="high" />
+          <el-option label="中风险" value="medium" />
+          <el-option label="低风险" value="low" />
+          <el-option label="无关联风险" value="none" />
+        </el-select>
+        <el-select v-model="urgency" placeholder="全部紧急程度" clearable style="width:146px" @change="load">
+          <el-option label="紧急" value="emergency" />
+          <el-option label="较急" value="urgent" />
+          <el-option label="普通" value="normal" />
+        </el-select>
+        <el-date-picker
+          v-model="dateRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          range-separator="至"
+          start-placeholder="提交开始日期"
+          end-placeholder="提交结束日期"
+          style="width:260px"
+          @change="load"
+        />
+        <el-select v-model="sort" style="width:168px" @change="load">
+          <el-option label="高风险优先" value="risk" />
+          <el-option label="紧急程度优先" value="urgency" />
+          <el-option label="提交时间最新" value="time_desc" />
+          <el-option label="提交时间最早" value="time_asc" />
+        </el-select>
+        <el-button type="primary" @click="load">查询</el-button>
+        <el-button @click="resetFilters">重置</el-button>
       </div>
       <el-table
         v-loading="loading"
@@ -88,7 +116,7 @@
         </el-table-column>
       </el-table>
       <div class="demo-tip">
-        受理后才能开启在线沟通并查看患者数据。授权范围包含申请提交前 30 天及服务期间持续更新的数据；患者可随时撤销可选授权（基本资料默认授权且不可撤销）；服务完成后默认不能查看完成后新增的数据，会话与指导建议转为只读。每次保存指导建议都会生成新版本并保留历史，不会无痕覆盖。列表按高风险优先、再按提交时间倒序展示。
+        受理后才能开启在线沟通并查看患者数据。授权范围包含申请提交前 30 天及服务期间持续更新的数据；患者可随时撤销可选授权（基本资料默认授权且不可撤销）；服务完成后默认不能查看完成后新增的数据，会话与指导建议转为只读。每次保存指导建议都会生成新版本并保留历史，不会无痕覆盖。支持按状态、风险等级、紧急程度、提交日期筛选，并按高风险 / 紧急程度 / 提交时间排序。
       </div>
     </div>
 
@@ -186,6 +214,10 @@ import PatientDataDrawer from '../../components/PatientDataDrawer.vue'
 
 const loading = ref(true)
 const status = ref('')
+const riskLevel = ref('')
+const urgency = ref('')
+const sort = ref('risk')
+const dateRange = ref([])
 const list = ref([])
 const busy = ref(null)
 const route = useRoute()
@@ -241,10 +273,23 @@ const detailVisible = ref(false)
 const detailLoading = ref(false)
 const detail = ref(null)
 
+function buildParams() {
+  const params = {}
+  if (status.value) params.status = status.value
+  if (riskLevel.value) params.riskLevel = riskLevel.value
+  if (urgency.value) params.urgency = urgency.value
+  if (sort.value) params.sort = sort.value
+  if (Array.isArray(dateRange.value) && dateRange.value.length === 2) {
+    if (dateRange.value[0]) params.dateFrom = dateRange.value[0]
+    if (dateRange.value[1]) params.dateTo = dateRange.value[1]
+  }
+  return params
+}
+
 async function load() {
   loading.value = true
   try {
-    list.value = (await getTherapistRequests(status.value || undefined)) || []
+    list.value = (await getTherapistRequests(buildParams())) || []
     scrollToFocusRow()
   } catch (e) {
     // 错误提示由拦截器统一处理
@@ -253,8 +298,35 @@ async function load() {
   }
 }
 
-watch(() => route.query.requestId, () => {
-  if (route.path === '/therapist/requests') scrollToFocusRow()
+function resetFilters() {
+  status.value = ''
+  riskLevel.value = ''
+  urgency.value = ''
+  sort.value = 'risk'
+  dateRange.value = []
+  load()
+}
+
+function routeValue(key) {
+  const raw = route.query[key]
+  return Array.isArray(raw) ? raw[0] : raw
+}
+
+function applyRouteQuery() {
+  const rl = routeValue('riskLevel')
+  riskLevel.value = ['high', 'medium', 'low', 'none'].includes(rl) ? rl : ''
+  const st = routeValue('status')
+  status.value = ['pending', 'serving', 'completed', 'rejected', 'withdrawn'].includes(st) ? st : ''
+  const ug = routeValue('urgency')
+  urgency.value = ['emergency', 'urgent', 'normal'].includes(ug) ? ug : ''
+}
+
+watch(() => route.query, () => {
+  if (route.path === '/therapist/requests') {
+    applyRouteQuery()
+    load()
+    scrollToFocusRow()
+  }
 })
 
 async function accept(row) {
@@ -378,7 +450,10 @@ async function complete(row) {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  applyRouteQuery()
+  load()
+})
 </script>
 
 <style scoped>

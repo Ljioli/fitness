@@ -1,6 +1,6 @@
 <template>
   <div>
-    <div class="page-title">患者服务管理</div>
+    <div class="page-title">我的患者</div>
     <div class="page-card">
       <div class="toolbar">
         <el-radio-group v-model="status" @change="load">
@@ -13,25 +13,34 @@
       </div>
       <el-table v-loading="loading" :data="list" border stripe style="width:100%" empty-text="暂无患者服务记录">
         <el-table-column prop="id" label="申请ID" width="76" />
-        <el-table-column prop="patientName" label="患者" width="110" />
+        <el-table-column prop="patientName" label="患者" width="96" />
         <el-table-column label="类型 / 紧急程度" width="126">
           <template #default="{ row }">
             <div>{{ row.requestTypeText || '其他' }}</div>
             <span class="urgency-tag" :class="row.urgency">{{ row.urgencyText || '普通' }}</span>
           </template>
         </el-table-column>
-        <el-table-column prop="description" label="求助描述" min-width="170" show-overflow-tooltip />
-        <el-table-column prop="authScope" label="当前授权范围" width="190" show-overflow-tooltip />
-        <el-table-column label="康复档案摘要" width="180" show-overflow-tooltip>
+        <el-table-column prop="description" label="求助描述" min-width="160" show-overflow-tooltip />
+        <el-table-column prop="authScope" label="当前授权范围" width="180" show-overflow-tooltip />
+        <el-table-column label="康复档案摘要" width="170" show-overflow-tooltip>
           <template #default="{ row }">{{ row.rehabSummary || '患者未完善档案' }}</template>
         </el-table-column>
-        <el-table-column prop="statusText" label="服务状态" width="90" />
+        <el-table-column label="最新指导" width="116">
+          <template #default="{ row }">
+            <span v-if="row.guidance">第 {{ row.guidanceVersion || 1 }} 版 · 已更新</span>
+            <span v-else class="muted-text">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="statusText" label="服务状态" width="86" />
         <el-table-column label="受理时间" width="150">
           <template #default="{ row }">{{ fmtDateTime(row.acceptedAt) }}</template>
         </el-table-column>
+        <el-table-column label="完成时间" width="150">
+          <template #default="{ row }">{{ fmtDateTime(row.completedAt) || '—' }}</template>
+        </el-table-column>
         <el-table-column label="操作" width="290" fixed="right">
           <template #default="{ row }">
-            <el-button type="primary" link size="small" @click="openData(row)">查看数据</el-button>
+            <el-button type="primary" link size="small" @click="openData(row)">查看详情</el-button>
             <el-button type="primary" link size="small" @click="openGuidance(row)">
               {{ row.status === 'serving' ? (row.guidance ? '更新建议' : '指导建议') : '查看建议' }}
             </el-button>
@@ -44,7 +53,7 @@
         </el-table-column>
       </el-table>
       <div class="demo-tip">
-        访问权限绑定具体申请，不因曾建立服务关系而继承其他申请的授权；授权范围包含提交前 30 天及服务期间持续更新数据，患者撤销后立即失效；服务完成后数据窗口与聊天冻结为只读，默认不能查看完成后新增的数据。
+        “我的患者”整合服务中与已完成患者（原“服务记录”已合并至此），已完成患者仍可回看历史指导、沟通记录与授权数据。访问权限绑定具体申请，不因曾建立服务关系而继承其他申请的授权；授权范围包含提交前 30 天及服务期间持续更新数据，患者撤销后立即失效；服务完成后数据窗口与聊天冻结为只读，默认不能查看完成后新增的数据。
       </div>
     </div>
 
@@ -76,7 +85,8 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   getTherapistPatients, getTherapistRequestDetail, completeTherapistRequest, saveTherapistGuidance
@@ -84,8 +94,13 @@ import {
 import { fmtDateTime } from '../../utils/format'
 import PatientDataDrawer from '../../components/PatientDataDrawer.vue'
 
+const route = useRoute()
 const loading = ref(true)
-const status = ref('serving')
+function statusFromQuery() {
+  const raw = Array.isArray(route.query.status) ? route.query.status[0] : route.query.status
+  return ['serving', 'completed', 'all'].includes(raw) ? raw : 'serving'
+}
+const status = ref(statusFromQuery())
 const list = ref([])
 const busy = ref(null)
 const currentRow = ref(null)
@@ -170,6 +185,14 @@ async function complete(row) {
   }
 }
 
+watch(() => route.query.status, () => {
+  const next = statusFromQuery()
+  if (next !== status.value) {
+    status.value = next
+    load()
+  }
+})
+
 onMounted(load)
 </script>
 
@@ -179,6 +202,7 @@ onMounted(load)
 .urgency-tag { display: inline-block; margin-top: 2px; padding: 0 6px; font-size: 11px; line-height: 1.6; border: 1px solid var(--line); border-radius: 3px; color: var(--text-2); background: #f7f9f8; }
 .urgency-tag.urgent { color: #a66a00; background: #fff7e6; border-color: #f0d39a; }
 .urgency-tag.emergency { color: #a93226; background: #fbe4e0; border-color: #e9b3ac; }
+.muted-text { font-size: 12px; color: var(--text-3); }
 .version-list { margin-top: 12px; max-height: 220px; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 10px; }
 .version-list-title { font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
 .version-item { padding: 8px 10px; margin-bottom: 8px; background: #f8faf9; border: 1px solid var(--line); border-radius: 4px; }

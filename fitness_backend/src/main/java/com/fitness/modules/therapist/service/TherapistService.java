@@ -36,9 +36,13 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -101,19 +105,50 @@ public class TherapistService {
                 .filter(r -> "serving".equals(r.getStatus()))
                 .map(HelpRequest::getPatientId).distinct().count();
 
-        List<Map<String, Object>> pendingList = all.stream()
+        List<HelpRequest> pendingRows = all.stream()
                 .filter(r -> "pending".equals(r.getStatus()))
+                .collect(Collectors.toList());
+        List<HelpRequest> servingRows = all.stream()
+                .filter(r -> "serving".equals(r.getStatus()))
+                .collect(Collectors.toList());
+        List<Long> listIds = new ArrayList<>();
+        pendingRows.forEach(r -> listIds.add(r.getId()));
+        servingRows.forEach(r -> listIds.add(r.getId()));
+        Map<Long, RiskAlert> riskIndex = riskService.alertsByHelpRequests(listIds);
+        if (riskIndex == null) {
+            riskIndex = new LinkedHashMap<>();
+        }
+        final Map<Long, RiskAlert> riskMap = riskIndex;
+
+        // 待处理申请：高风险/中风险优先，其次按提交时间倒序
+        List<Map<String, Object>> pendingList = pendingRows.stream()
+                .map(r -> requestMap(r, riskMap.get(r.getId())))
                 .sorted((a, b) -> {
-                    if (a.getCreatedAt() == null) return 1;
-                    if (b.getCreatedAt() == null) return -1;
-                    return b.getCreatedAt().compareTo(a.getCreatedAt());
+                    int c = Integer.compare(riskRankOf(a.get("riskLevel")), riskRankOf(b.get("riskLevel")));
+                    if (c != 0) return c;
+                    return compareCreated(a, b, false);
                 })
                 .limit(5)
-                .map(this::requestMap)
+                .collect(Collectors.toList());
+
+        // 服务中患者：紧急程度优先，其次风险等级、再按最新提交时间倒序
+        List<Map<String, Object>> servingList = servingRows.stream()
+                .map(r -> requestMap(r, riskMap.get(r.getId())))
+                .sorted((a, b) -> {
+                    int c = Integer.compare(urgencyRank(a.get("urgency")), urgencyRank(b.get("urgency")));
+                    if (c != 0) return c;
+                    c = Integer.compare(riskRankOf(a.get("riskLevel")), riskRankOf(b.get("riskLevel")));
+                    if (c != 0) return c;
+                    return compareCreated(a, b, false);
+                })
+                .limit(5)
                 .collect(Collectors.toList());
 
         // 模块4：未处理的风险预警（待处理 + 已求助），按高风险优先、再按提交时间倒序
         List<Map<String, Object>> openRisk = riskService.therapistAlerts(userId, "open");
+        if (openRisk == null) {
+            openRisk = new ArrayList<>();
+        }
         long riskHigh = openRisk.stream().filter(a -> "high".equals(a.get("riskLevel"))).count();
         long riskHelpRequested = openRisk.stream().filter(a -> "help_requested".equals(a.get("status"))).count();
 
@@ -132,6 +167,7 @@ public class TherapistService {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("stats", stats);
         result.put("pendingList", pendingList);
+        result.put("servingList", servingList);
         result.put("riskList", openRisk.size() > 5 ? openRisk.subList(0, 5) : openRisk);
         result.put("therapistName", nameOf(userId));
         return result;
@@ -261,10 +297,42 @@ public class TherapistService {
     // ================= 求助申请 =================
 
     public List<Map<String, Object>> requests(Long userId, String status) {
+        return requests(userId, status, null, null, null, null, null);
+    }
+
+    /**
+     * 求助处理列表：支持按状态、风险等级、紧急程度、提交日期筛选，以及按风险/紧急程度/提交时间排序。
+     *
+     * @param riskLevel high / medium / low / none（无关联风险）
+     * @param urgency   normal / urgent / emergency
+     * @param sort      risk（默认：风险优先再按提交时间倒序）/ time_desc / time_asc / urgency
+     * @param dateFrom  提交日期起始 yyyy-MM-dd
+     * @param dateTo    提交日期结束 yyyy-MM-dd
+     */
+    public List<Map<String, Object>> requests(Long userId, String status, String riskLevel,
+                                              String urgency, String sort, String dateFrom, String dateTo) {
         Therapist therapist = requireTherapist(userId);
         if (status != null && !status.isBlank() && !"all".equals(status) && !ALL_STATUS.contains(status)) {
             throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的申请状态筛选");
         }
+        String riskFilter = normalizeQueryFilter(riskLevel);
+        if (riskFilter != null && !List.of("high", "medium", "low", "none").contains(riskFilter)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的风险等级筛选");
+        }
+        String urgencyFilter = normalizeQueryFilter(urgency);
+        if (urgencyFilter != null && !List.of("normal", "urgent", "emergency").contains(urgencyFilter)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的紧急程度筛选");
+        }
+        String sortKey = sort == null || sort.isBlank() ? "risk" : sort.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!List.of("risk", "time_desc", "time_asc", "urgency").contains(sortKey)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的排序方式");
+        }
+        LocalDate from = parseDateFilter(dateFrom, "开始日期");
+        LocalDate to = parseDateFilter(dateTo, "结束日期");
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "提交日期开始不能晚于结束日期");
+        }
+
         LambdaQueryWrapper<HelpRequest> qw = new LambdaQueryWrapper<HelpRequest>()
                 .eq(HelpRequest::getTherapistId, therapist.getId())
                 .orderByDesc(HelpRequest::getCreatedAt)
@@ -272,16 +340,91 @@ public class TherapistService {
         if (status != null && !status.isBlank() && !"all".equals(status)) {
             qw.eq(HelpRequest::getStatus, status);
         }
+        if (urgencyFilter != null) {
+            qw.eq(HelpRequest::getUrgency, urgencyFilter);
+        }
+        if (from != null) {
+            qw.ge(HelpRequest::getCreatedAt, from.atStartOfDay());
+        }
+        if (to != null) {
+            qw.le(HelpRequest::getCreatedAt, to.atTime(23, 59, 59));
+        }
         List<HelpRequest> rows = helpRequestMapper.selectList(qw);
         Map<Long, RiskAlert> riskIndex = riskService.alertsByHelpRequests(
                 rows.stream().map(HelpRequest::getId).collect(Collectors.toList()));
+        if (riskIndex == null) {
+            riskIndex = new LinkedHashMap<>();
+        }
         List<Map<String, Object>> result = new ArrayList<>();
         for (HelpRequest r : rows) {
-            result.add(requestMap(r, riskIndex.get(r.getId())));
+            Map<String, Object> m = requestMap(r, riskIndex.get(r.getId()));
+            Object level = m.get("riskLevel");
+            if (riskFilter != null) {
+                if ("none".equals(riskFilter)) {
+                    if (level != null) continue;
+                } else if (!riskFilter.equals(level)) {
+                    continue;
+                }
+            }
+            result.add(m);
         }
-        // 高风险申请优先，其次中风险；同等级保持原来的提交时间倒序（稳定排序）
-        result.sort(Comparator.comparingInt(m -> RiskService.levelRank((String) m.get("riskLevel"))));
+        final String finalSort = sortKey;
+        result.sort((a, b) -> {
+            int c;
+            if ("time_asc".equals(finalSort)) {
+                return compareCreated(a, b, true);
+            }
+            if ("time_desc".equals(finalSort)) {
+                return compareCreated(a, b, false);
+            }
+            if ("urgency".equals(finalSort)) {
+                c = Integer.compare(urgencyRank(a.get("urgency")), urgencyRank(b.get("urgency")));
+                if (c != 0) return c;
+            }
+            // risk（默认）与 urgency 的次级排序：风险等级优先，再按提交时间倒序
+            c = Integer.compare(riskRankOf(a.get("riskLevel")), riskRankOf(b.get("riskLevel")));
+            if (c != 0) return c;
+            return compareCreated(a, b, false);
+        });
         return result;
+    }
+
+    private static String normalizeQueryFilter(String value) {
+        if (value == null) return null;
+        String v = value.trim();
+        if (v.isEmpty() || "all".equalsIgnoreCase(v) || "全部".equals(v)) return null;
+        return v.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static LocalDate parseDateFilter(String value, String label) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            return LocalDate.parse(value.trim(), DateTimeFormatter.ISO_LOCAL_DATE);
+        } catch (DateTimeParseException e) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), label + "格式应为 yyyy-MM-dd");
+        }
+    }
+
+    private static int riskRankOf(Object level) {
+        if (level == null) return 3;
+        return RiskService.levelRank((String) level);
+    }
+
+    private static int urgencyRank(Object urgency) {
+        if ("emergency".equals(urgency)) return 0;
+        if ("urgent".equals(urgency)) return 1;
+        if ("normal".equals(urgency)) return 2;
+        return 3;
+    }
+
+    private static int compareCreated(Map<String, Object> a, Map<String, Object> b, boolean asc) {
+        LocalDateTime ta = a.get("createdAt") instanceof LocalDateTime ? (LocalDateTime) a.get("createdAt") : null;
+        LocalDateTime tb = b.get("createdAt") instanceof LocalDateTime ? (LocalDateTime) b.get("createdAt") : null;
+        if (ta == null && tb == null) return 0;
+        if (ta == null) return 1;
+        if (tb == null) return -1;
+        int c = ta.compareTo(tb);
+        return asc ? c : -c;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -410,7 +553,17 @@ public class TherapistService {
         } else {
             qw.in(HelpRequest::getStatus, "serving", "completed");
         }
-        return helpRequestMapper.selectList(qw).stream().map(this::requestMap).collect(Collectors.toList());
+        List<HelpRequest> rows = helpRequestMapper.selectList(qw);
+        Map<Long, RiskAlert> riskIndex = riskService.alertsByHelpRequests(
+                rows.stream().map(HelpRequest::getId).collect(Collectors.toList()));
+        if (riskIndex == null) {
+            riskIndex = new LinkedHashMap<>();
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (HelpRequest r : rows) {
+            result.add(requestMap(r, riskIndex.get(r.getId())));
+        }
+        return result;
     }
 
     /**
@@ -551,15 +704,201 @@ public class TherapistService {
             data.put("aiSummaryNotice", "患者未授权查看阶段总结，无法展示");
         }
 
+        // 模块8：记录趋势仅基于本次申请已授权且在数据窗口内的记录计算，不扩大授权范围
+        data.put("trends", buildTrends(types,
+                (List<Map<String, Object>>) data.get("exercises"),
+                (List<Map<String, Object>>) data.get("discomforts")));
+
+        List<Map<String, Object>> guidanceVersions = guidanceVersions(requestId);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("request", requestMap(request));
         result.put("authTypes", types);
+        result.put("authItems", buildAuthItems(requestId));
+        result.put("authEditable", false);
         result.put("windowStart", from);
         result.put("windowEnd", to);
         result.put("dataWindow", from + " 至 " + to);
         result.put("authRuleText", AUTH_RULE_TEXT);
         result.put("data", data);
+        result.put("guidanceEditable", "serving".equals(request.getStatus()));
+        result.put("guidanceVersions", guidanceVersions);
+        result.put("latestGuidance", guidanceVersions.isEmpty() ? null : guidanceVersions.get(0));
+        ChatSession chatSession = chatSessionMapper.selectOne(new LambdaQueryWrapper<ChatSession>()
+                .eq(ChatSession::getRequestId, requestId));
+        if (chatSession == null) {
+            result.put("chatSession", null);
+        } else {
+            Map<String, Object> chat = new LinkedHashMap<>();
+            chat.put("id", chatSession.getId());
+            chat.put("requestId", chatSession.getRequestId());
+            chat.put("status", chatSession.getStatus());
+            chat.put("readOnly", "read_only".equals(chatSession.getStatus()));
+            chat.put("closedAt", chatSession.getClosedAt());
+            result.put("chatSession", chat);
+        }
         return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> buildTrends(List<String> types,
+                                           List<Map<String, Object>> exercises,
+                                           List<Map<String, Object>> discomforts) {
+        Map<String, Object> trends = new LinkedHashMap<>();
+        boolean exerciseAuthorized = types.contains("exercise");
+        boolean discomfortAuthorized = types.contains("discomfort");
+        trends.put("exerciseAuthorized", exerciseAuthorized);
+        trends.put("discomfortAuthorized", discomfortAuthorized);
+
+        if (exerciseAuthorized && exercises != null) {
+            Map<String, Object> ex = new LinkedHashMap<>();
+            Set<LocalDate> days = new HashSet<>();
+            long totalDuration = 0L;
+            int durationCount = 0;
+            double painSum = 0;
+            int painCount = 0;
+            List<Map<String, Object>> painPoints = new ArrayList<>();
+            for (int i = exercises.size() - 1; i >= 0; i--) {
+                Map<String, Object> e = exercises.get(i);
+                Object dateVal = e.get("exerciseDate");
+                if (dateVal instanceof LocalDate) {
+                    days.add((LocalDate) dateVal);
+                } else if (dateVal instanceof String && !((String) dateVal).isBlank()) {
+                    try {
+                        days.add(LocalDate.parse((String) dateVal));
+                    } catch (DateTimeParseException ignored) {
+                        // 日期格式异常时不影响其他统计
+                    }
+                }
+                Object duration = e.get("duration");
+                if (duration instanceof Number) {
+                    totalDuration += ((Number) duration).longValue();
+                    durationCount++;
+                }
+                Object painAfter = e.get("painAfter");
+                if (painAfter instanceof Number) {
+                    painSum += ((Number) painAfter).doubleValue();
+                    painCount++;
+                    Map<String, Object> point = new LinkedHashMap<>();
+                    point.put("date", e.get("exerciseDate"));
+                    point.put("painBefore", e.get("painBefore"));
+                    point.put("painAfter", painAfter);
+                    point.put("duration", duration);
+                    point.put("exerciseType", e.get("exerciseType"));
+                    painPoints.add(point);
+                }
+            }
+            ex.put("count", exercises.size());
+            ex.put("days", days.size());
+            ex.put("totalDuration", totalDuration);
+            ex.put("durationCount", durationCount);
+            ex.put("avgPainAfter", painCount == 0 ? null : round1(painSum / painCount));
+            ex.put("painCount", painCount);
+            ex.put("painPoints", painPoints);
+            trends.put("exercise", ex);
+        } else {
+            trends.put("exercise", null);
+        }
+
+        if (discomfortAuthorized && discomforts != null) {
+            Map<String, Object> dis = new LinkedHashMap<>();
+            double painSum = 0;
+            int painCount = 0;
+            Integer maxPain = null;
+            int moderateSevere = 0;
+            List<Map<String, Object>> painPoints = new ArrayList<>();
+            for (int i = discomforts.size() - 1; i >= 0; i--) {
+                Map<String, Object> d = discomforts.get(i);
+                Object pain = d.get("painScore");
+                if (pain instanceof Number) {
+                    int p = ((Number) pain).intValue();
+                    painSum += p;
+                    painCount++;
+                    if (maxPain == null || p > maxPain) {
+                        maxPain = p;
+                    }
+                    Map<String, Object> point = new LinkedHashMap<>();
+                    point.put("occurTime", d.get("occurTime"));
+                    point.put("painScore", p);
+                    point.put("bodyPart", d.get("bodyPart"));
+                    point.put("symptomTypeText", d.get("symptomTypeText"));
+                    painPoints.add(point);
+                }
+                Object severity = d.get("severity");
+                if ("moderate".equals(severity) || "severe".equals(severity)) {
+                    moderateSevere++;
+                }
+            }
+            dis.put("count", discomforts.size());
+            dis.put("painCount", painCount);
+            dis.put("avgPainScore", painCount == 0 ? null : round1(painSum / painCount));
+            dis.put("maxPainScore", maxPain);
+            dis.put("moderateSevereCount", moderateSevere);
+            dis.put("painPoints", painPoints);
+            trends.put("discomfort", dis);
+        } else {
+            trends.put("discomfort", null);
+        }
+        return trends;
+    }
+
+    private static double round1(double value) {
+        return Math.round(value * 10.0) / 10.0;
+    }
+
+    private List<Map<String, Object>> buildAuthItems(Long requestId) {
+        List<Authorization> rows = authorizationMapper.selectList(new LambdaQueryWrapper<Authorization>()
+                .eq(Authorization::getRequestId, requestId).orderByAsc(Authorization::getId));
+        if (rows == null) {
+            rows = new ArrayList<>();
+        }
+        Map<String, Authorization> active = new LinkedHashMap<>();
+        Map<String, Authorization> latest = new LinkedHashMap<>();
+        for (Authorization row : rows) {
+            if (row.getAuthType() == null) {
+                continue;
+            }
+            latest.put(row.getAuthType(), row);
+            if (row.getRevokedAt() == null) {
+                active.put(row.getAuthType(), row);
+            } else {
+                active.remove(row.getAuthType());
+            }
+        }
+        List<Map<String, Object>> authItems = new ArrayList<>();
+        for (String type : AUTH_ORDER) {
+            boolean basic = "basic".equals(type);
+            boolean isActive = basic || active.containsKey(type);
+            Authorization last = latest.get(type);
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("authType", type);
+            item.put("authText", BizConstants.authText(type));
+            item.put("active", isActive);
+            item.put("revocable", !basic);
+            item.put("revokedAt", isActive || last == null ? null : last.getRevokedAt());
+            authItems.add(item);
+        }
+        return authItems;
+    }
+
+    private List<Map<String, Object>> guidanceVersions(Long requestId) {
+        List<Guidance> versions = guidanceMapper.selectList(new LambdaQueryWrapper<Guidance>()
+                .eq(Guidance::getRequestId, requestId)
+                .orderByDesc(Guidance::getVersionNo)
+                .orderByDesc(Guidance::getId));
+        List<Map<String, Object>> versionList = new ArrayList<>();
+        if (versions != null) {
+            for (Guidance g : versions) {
+                Map<String, Object> v = new LinkedHashMap<>();
+                v.put("id", g.getId());
+                v.put("requestId", g.getRequestId());
+                v.put("versionNo", g.getVersionNo() == null ? 1 : g.getVersionNo());
+                v.put("content", g.getContent());
+                v.put("createdAt", g.getCreatedAt());
+                v.put("updatedAt", g.getUpdatedAt() != null ? g.getUpdatedAt() : g.getCreatedAt());
+                versionList.add(v);
+            }
+        }
+        return versionList;
     }
 
     private List<Map<String, Object>> partialSummariesUntil(List<Map<String, Object>> summaries,
@@ -603,6 +942,8 @@ public class TherapistService {
             latest.put(row.getAuthType(), row);
             if (row.getRevokedAt() == null) {
                 active.put(row.getAuthType(), row);
+            } else {
+                active.remove(row.getAuthType());
             }
         }
         List<Map<String, Object>> authItems = new ArrayList<>();
@@ -805,8 +1146,13 @@ public class TherapistService {
         active.add("basic");
         if (rows != null) {
             for (Authorization row : rows) {
-                if (row.getAuthType() != null && row.getRevokedAt() == null) {
+                if (row.getAuthType() == null) {
+                    continue;
+                }
+                if (row.getRevokedAt() == null) {
                     active.add(row.getAuthType());
+                } else {
+                    active.remove(row.getAuthType());
                 }
             }
         }

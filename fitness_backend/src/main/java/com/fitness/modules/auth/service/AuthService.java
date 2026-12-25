@@ -6,6 +6,7 @@ import com.fitness.modules.auth.dto.LoginResponse;
 import com.fitness.modules.auth.dto.RegisterPatientRequest;
 import com.fitness.modules.auth.dto.RegisterTherapistRequest;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -24,4 +25,7 @@ public interface AuthService {
 
     /** 注册页下拉选项（专业方向等），公开接口 */
     Map<String, Object> registerOptions();
+
+    /** 登录页展示的已发布系统公告（公开接口） */
+    List<Map<String, Object>> publishedNotices();
 }

@@ -12,6 +12,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -34,6 +35,12 @@ public class AuthController {
     @GetMapping("/register/options")
     public Result<Map<String, Object>> registerOptions() {
         return Result.ok(authService.registerOptions());
+    }
+
+    /** 登录页已发布公告（公开） */
+    @GetMapping("/notices")
+    public Result<List<Map<String, Object>>> notices() {
+        return Result.ok(authService.publishedNotices());
     }
 
     /** 患者注册（公开） */

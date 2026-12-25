@@ -37,7 +37,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '../store/user'
 import { getTherapistChatUnread } from '../api/therapist'
-import { House, Document, UserFilled, ChatDotRound, Files, User } from '@element-plus/icons-vue'
+import { House, Document, UserFilled, ChatDotRound, User } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -64,10 +64,9 @@ function refreshUnread() {
 
 const menus = [
   { path: '/therapist/home', title: '工作台', icon: House },
-  { path: '/therapist/requests', title: '申请管理', icon: Document },
-  { path: '/therapist/patients', title: '患者服务管理', icon: UserFilled },
+  { path: '/therapist/requests', title: '求助处理', icon: Document },
+  { path: '/therapist/patients', title: '我的患者', icon: UserFilled },
   { path: '/therapist/chat', title: '在线沟通', icon: ChatDotRound },
-  { path: '/therapist/history', title: '服务记录', icon: Files },
   { path: '/therapist/profile', title: '个人资料', icon: User }
 ]
 

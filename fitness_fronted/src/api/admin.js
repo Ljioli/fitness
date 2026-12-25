@@ -3,18 +3,16 @@ import request from '../utils/request'
 // ---------- 工作台 ----------
 export const getAdminHome = () => request.get('/admin/home')
 
-// ---------- 用户管理 ----------
+// ---------- 用户管理（患者 / 管理员） ----------
 export const getAdminUsers = params => request.get('/admin/users', { params })
 export const updateAdminUserStatus = (id, enabled) => request.put(`/admin/users/${id}/status`, { enabled })
 export const resetAdminUserPassword = (id, newPassword) =>
   request.post(`/admin/users/${id}/reset-password`, newPassword ? { newPassword } : {})
 
-// ---------- 康复师账号 ----------
+// ---------- 康复师管理（账号 + 注册审核合并） ----------
 export const getAdminTherapists = params => request.get('/admin/therapists', { params })
+export const getAdminTherapistSummary = () => request.get('/admin/therapists/summary')
 export const createAdminTherapist = data => request.post('/admin/therapists', data)
-
-// ---------- 注册审核 ----------
-export const getAdminAudits = params => request.get('/admin/audits', { params })
 export const approveAdminAudit = (id, remark) => request.post(`/admin/audits/${id}/approve`, { remark })
 export const rejectAdminAudit = (id, remark) => request.post(`/admin/audits/${id}/reject`, { remark })
 
@@ -32,9 +30,20 @@ export const setAdminKnowledgeEnabled = (id, enabled) =>
   request.put(`/admin/knowledge/${id}/enabled`, { enabled })
 export const deleteAdminKnowledge = id => request.delete(`/admin/knowledge/${id}`)
 
-// ---------- AI 服务（占位） ----------
-export const getAdminAiOps = () => request.get('/admin/aiops')
+// ---------- 字典管理 ----------
+export const getAdminDictTypes = () => request.get('/admin/dicts/types')
+export const getAdminDicts = params => request.get('/admin/dicts', { params })
+export const createAdminDict = data => request.post('/admin/dicts', data)
+export const updateAdminDict = (id, data) => request.put(`/admin/dicts/${id}`, data)
+export const setAdminDictEnabled = (id, enabled) => request.put(`/admin/dicts/${id}/enabled`, { enabled })
 
-// ---------- 操作日志 ----------
-// [冗余清理 2026-12-22] 前端无调用（管理员端暂无日志页），已注释保留：
-// export const getAdminLogs = () => request.get('/admin/logs')
+// ---------- 公告管理 ----------
+export const getAdminNotices = params => request.get('/admin/notices', { params })
+export const createAdminNotice = data => request.post('/admin/notices', data)
+export const updateAdminNotice = (id, data) => request.put(`/admin/notices/${id}`, data)
+export const setAdminNoticeEnabled = (id, enabled) => request.put(`/admin/notices/${id}/enabled`, { enabled })
+export const deleteAdminNotice = id => request.delete(`/admin/notices/${id}`)
+
+// ---------- 操作日志（只读） ----------
+export const getAdminLogs = params => request.get('/admin/logs', { params })
+export const getAdminLogOperations = () => request.get('/admin/logs/operations')

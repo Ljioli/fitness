@@ -3,8 +3,13 @@
     <div v-loading="loading" class="pd-wrap">
       <template v-if="detail">
         <div class="pd-head">
-          <strong>{{ detail.request?.patientName || '患者' }}</strong>
-          <el-tag size="small" :type="detail.request?.status === 'completed' ? 'info' : 'success'">{{ detail.request?.statusText }}</el-tag>
+          <div class="pd-head-left">
+            <strong>{{ detail.request?.patientName || '患者' }}</strong>
+            <el-tag size="small" :type="detail.request?.status === 'completed' ? 'info' : 'success'">{{ detail.request?.statusText }}</el-tag>
+          </div>
+          <el-button v-if="detail.request?.id" size="small" type="primary" plain @click="goChat">
+            {{ detail.request?.status === 'serving' ? '进入沟通' : '查看沟通记录' }}
+          </el-button>
         </div>
         <p class="pd-note">
           申请 #{{ detail.request?.id }} · 当前授权范围：{{ detail.request?.authScope || '基本资料（含康复档案）' }}
@@ -16,6 +21,20 @@
         <p v-if="!detail.data?.aiSummaryAuthorized && detail.data?.aiSummaryNotice" class="pd-rule pd-rule--warn">
           {{ detail.data.aiSummaryNotice }}
         </p>
+
+        <div v-if="detail.authItems?.length" class="pd-section">
+          <div class="pd-title">授权明细 <span class="pd-title-sub">由患者控制，康复师只读</span></div>
+          <div class="pd-auth-list">
+            <div v-for="item in detail.authItems" :key="item.authType" class="pd-auth-item">
+              <span>{{ item.authText }}</span>
+              <span v-if="!item.revocable" class="pd-auth-state basic">默认授权 · 不可撤销</span>
+              <span v-else-if="item.active" class="pd-auth-state active">已授权</span>
+              <span v-else class="pd-auth-state revoked">
+                已撤销{{ item.revokedAt ? ' · ' + fmtDateTime(item.revokedAt) : '' }}
+              </span>
+            </div>
+          </div>
+        </div>
 
         <div v-if="detail.data?.basic" class="pd-section">
           <div class="pd-title">基本资料</div>
@@ -122,6 +141,53 @@
         </div>
 
         <div class="pd-section">
+          <div class="pd-title">记录趋势 <span class="pd-title-sub">仅基于本次申请已授权且处于数据窗口内的记录</span></div>
+          <div class="pd-trend-grid">
+            <div class="pd-trend-card">
+              <div class="pd-trend-head">运动记录</div>
+              <template v-if="detail.data?.trends?.exercise">
+                <div class="pd-trend-nums">
+                  <div><strong>{{ detail.data.trends.exercise.count ?? 0 }}</strong><span>记录次数</span></div>
+                  <div><strong>{{ detail.data.trends.exercise.days ?? 0 }}</strong><span>训练天数</span></div>
+                  <div><strong>{{ detail.data.trends.exercise.totalDuration ?? 0 }}</strong><span>总时长(分钟)</span></div>
+                  <div><strong>{{ detail.data.trends.exercise.avgPainAfter ?? '—' }}</strong><span>平均训练后疼痛</span></div>
+                </div>
+                <div v-if="detail.data.trends.exercise.painPoints?.length" class="pd-trend-points">
+                  <div v-for="(p, i) in detail.data.trends.exercise.painPoints" :key="i" class="pd-trend-point">
+                    <span class="pd-point-date">{{ p.date || '—' }}</span>
+                    <span>{{ p.exerciseType || '训练' }}</span>
+                    <span>疼痛 {{ p.painBefore ?? '—' }} → {{ p.painAfter }} · {{ p.duration ?? '—' }} 分钟</span>
+                  </div>
+                </div>
+                <p v-else class="pd-trend-empty">暂无训练前后疼痛记录</p>
+              </template>
+              <div v-else class="pd-empty pd-not-auth">未授权或已撤销查看运动记录</div>
+            </div>
+            <div class="pd-trend-card">
+              <div class="pd-trend-head">不适记录</div>
+              <template v-if="detail.data?.trends?.discomfort">
+                <div class="pd-trend-nums">
+                  <div><strong>{{ detail.data.trends.discomfort.count ?? 0 }}</strong><span>记录次数</span></div>
+                  <div><strong>{{ detail.data.trends.discomfort.avgPainScore ?? '—' }}</strong><span>平均疼痛评分</span></div>
+                  <div><strong>{{ detail.data.trends.discomfort.maxPainScore ?? '—' }}</strong><span>最高疼痛评分</span></div>
+                  <div><strong>{{ detail.data.trends.discomfort.moderateSevereCount ?? 0 }}</strong><span>中重度次数</span></div>
+                </div>
+                <div v-if="detail.data.trends.discomfort.painPoints?.length" class="pd-trend-points">
+                  <div v-for="(p, i) in detail.data.trends.discomfort.painPoints" :key="i" class="pd-trend-point">
+                    <span class="pd-point-date">{{ fmtDate(p.occurTime) || '—' }}</span>
+                    <span>{{ p.bodyPart || '—' }} · {{ p.symptomTypeText || '症状未填' }}</span>
+                    <span>疼痛 {{ p.painScore }}/10</span>
+                  </div>
+                </div>
+                <p v-else class="pd-trend-empty">暂无疼痛评分记录</p>
+              </template>
+              <div v-else class="pd-empty pd-not-auth">未授权或已撤销查看不适记录</div>
+            </div>
+          </div>
+          <p class="pd-week" style="margin-top:8px">趋势仅作康复沟通参考，不构成医疗诊断；完整记录列表与原始描述见上方表格。</p>
+        </div>
+
+        <div class="pd-section">
           <div class="pd-title">风险历史</div>
           <p class="pd-week">仅展示本次申请当前仍授权范围内（运动 / 不适记录）且在数据窗口内产生的风险预警，不含未授权记录及服务完成后新增的预警。</p>
           <template v-if="detail.data?.riskHistory">
@@ -157,6 +223,25 @@
           <div v-else class="pd-empty pd-not-auth">{{ detail.data?.aiSummaryNotice || '患者未授权或已撤销查看阶段总结' }}</div>
         </div>
 
+        <div class="pd-section">
+          <div class="pd-title">
+            指导历史
+            <span class="pd-title-sub">
+              {{ detail.guidanceEditable ? '服务中，可在求助处理或我的患者中更新指导建议' : '已只读，历史版本保留' }}
+            </span>
+          </div>
+          <template v-if="detail.guidanceVersions && detail.guidanceVersions.length">
+            <div v-for="g in detail.guidanceVersions" :key="g.id" class="pd-guide-item">
+              <div class="pd-guide-head">
+                <strong>第 {{ g.versionNo }} 版</strong>
+                <span>{{ fmtDateTime(g.updatedAt || g.createdAt) }}</span>
+              </div>
+              <p>{{ g.content }}</p>
+            </div>
+          </template>
+          <div v-else class="pd-empty">暂无指导建议</div>
+        </div>
+
         <div v-if="detail.request?.description" class="pd-section">
           <div class="pd-title">求助描述</div>
           <p class="pd-desc">{{ detail.request.description }}</p>
@@ -177,19 +262,29 @@
 
 <script setup>
 import { ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { getTherapistPatientData } from '../api/therapist'
 import { fmtDateTime, fmtDate } from '../utils/format'
 import PatientRiskHistoryDialog from './PatientRiskHistoryDialog.vue'
+
+const router = useRouter()
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
   requestId: { type: [Number, String], default: null }
 })
-defineEmits(['update:modelValue'])
 
 const loading = ref(false)
 const detail = ref(null)
 const riskVisible = ref(false)
+const emit = defineEmits(['update:modelValue'])
+
+function goChat() {
+  const id = detail.value?.request?.id
+  if (!id) return
+  emit('update:modelValue', false)
+  router.push({ path: '/therapist/chat', query: { requestId: id } })
+}
 
 function exerciseLine(row) {
   const parts = []
@@ -245,8 +340,33 @@ watch(() => [props.modelValue, props.requestId], async ([open, id]) => {
 
 <style scoped>
 .pd-wrap { min-height: 120px; }
-.pd-head { display: flex; align-items: center; gap: 10px; }
+.pd-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.pd-head-left { display: flex; align-items: center; gap: 10px; }
 .pd-head strong { font-size: 17px; }
+.pd-auth-list { border: 1px solid var(--line); background: #f8faf9; }
+.pd-auth-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 11px; border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--text-2); }
+.pd-auth-item:last-child { border-bottom: 0; }
+.pd-auth-state { flex-shrink: 0; padding: 1px 7px; font-size: 11px; border: 1px solid var(--line); border-radius: 3px; }
+.pd-auth-state.basic { color: var(--g-dark); background: var(--g-light); border-color: #cfe6d7; }
+.pd-auth-state.active { color: var(--g-dark); background: #eef8f2; border-color: #cfe6d7; }
+.pd-auth-state.revoked { color: #a66a00; background: #fff7e6; border-color: #f0d39a; }
+.pd-trend-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.pd-trend-card { min-width: 0; padding: 10px 11px; background: #f8faf9; border: 1px solid var(--line); }
+.pd-trend-head { font-size: 12.5px; font-weight: 600; color: var(--text); margin-bottom: 8px; }
+.pd-trend-nums { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin-bottom: 8px; }
+.pd-trend-nums > div { display: flex; flex-direction: column; padding: 5px 7px; background: #fff; border: 1px solid var(--line); }
+.pd-trend-nums strong { font-size: 15px; color: var(--g-dark); line-height: 1.3; }
+.pd-trend-nums span { margin-top: 2px; font-size: 10.5px; color: var(--text-3); }
+.pd-trend-points { max-height: 132px; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 6px; }
+.pd-trend-point { display: flex; flex-direction: column; gap: 1px; padding: 4px 0; border-bottom: 1px dashed var(--line); font-size: 11.5px; line-height: 1.55; color: var(--text-2); }
+.pd-trend-point:last-child { border-bottom: 0; }
+.pd-point-date { font-weight: 600; color: var(--text); }
+.pd-trend-empty { padding: 8px; text-align: center; font-size: 11.5px; color: var(--text-3); }
+.pd-guide-item { padding: 9px 11px; margin-bottom: 8px; background: #f8faf9; border: 1px solid var(--line); border-radius: 4px; }
+.pd-guide-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-2); }
+.pd-guide-head strong { color: var(--g-dark); }
+.pd-guide-item p { margin-top: 4px; font-size: 12px; line-height: 1.75; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
+@media (max-width: 700px) { .pd-trend-grid { grid-template-columns: 1fr; } }
 .pd-note { font-size: 12px; color: var(--text-3); line-height: 1.7; margin: 8px 0 6px; }
 .pd-rule { margin-bottom: 8px; padding: 7px 10px; font-size: 11.5px; line-height: 1.65; color: var(--g-dark); background: #f4faf6; border: 1px solid #d5ecdf; }
 .pd-rule--warn { color: #8a5a00; background: #fff7e6; border-color: #f0d39a; }

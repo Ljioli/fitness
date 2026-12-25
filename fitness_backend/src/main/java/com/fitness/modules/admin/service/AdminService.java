@@ -11,6 +11,7 @@ import com.fitness.entity.Dict;
 import com.fitness.entity.HelpRequest;
 import com.fitness.entity.KnowledgeChunk;
 import com.fitness.entity.KnowledgeDoc;
+import com.fitness.entity.Notice;
 import com.fitness.entity.OperationLog;
 import com.fitness.entity.Patient;
 import com.fitness.entity.Therapist;
@@ -20,12 +21,16 @@ import com.fitness.mapper.DictMapper;
 import com.fitness.mapper.HelpRequestMapper;
 import com.fitness.mapper.KnowledgeChunkMapper;
 import com.fitness.mapper.KnowledgeDocMapper;
+import com.fitness.mapper.NoticeMapper;
 import com.fitness.mapper.OperationLogMapper;
 import com.fitness.mapper.PatientMapper;
 import com.fitness.mapper.TherapistMapper;
 import com.fitness.mapper.UserMapper;
 import com.fitness.modules.admin.dto.CreateTherapistRequest;
+import com.fitness.modules.admin.dto.DictRequest;
+import com.fitness.modules.admin.dto.DictUpdateRequest;
 import com.fitness.modules.admin.dto.KnowledgeRequest;
+import com.fitness.modules.admin.dto.NoticeRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -35,12 +40,15 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 管理员端业务：工作台、用户管理、康复师账号、注册审核、求助业务查看、知识文档管理、操作日志。
+ * 管理员端业务：工作台、用户管理（患者/管理员）、康复师账号与注册审核合并管理、
+ * 求助业务查看、知识文档管理、字典管理、公告管理、操作日志。
  */
 @Service
 @RequiredArgsConstructor
@@ -55,6 +63,7 @@ public class AdminService {
     private final KnowledgeChunkMapper knowledgeChunkMapper;
     private final DictMapper dictMapper;
     private final OperationLogMapper operationLogMapper;
+    private final NoticeMapper noticeMapper;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     public static final String DEFAULT_PASSWORD = "123456";
@@ -62,7 +71,8 @@ public class AdminService {
     // ================= 工作台 =================
 
     public Map<String, Object> home() {
-        long users = count(userMapper.selectCount(null));
+        long users = count(userMapper.selectCount(new LambdaQueryWrapper<User>()
+                .in(User::getRole, "patient", "admin")));
         long patients = count(patientMapper.selectCount(null));
         long therapists = count(therapistMapper.selectCount(new LambdaQueryWrapper<Therapist>()
                 .eq(Therapist::getAuditStatus, "approved")));
@@ -97,7 +107,12 @@ public class AdminService {
         LambdaQueryWrapper<User> qw = new LambdaQueryWrapper<User>()
                 .orderByAsc(User::getId);
         if (role != null && !role.isBlank() && !"all".equals(role)) {
+            if (!"patient".equals(role) && !"admin".equals(role)) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "用户管理仅支持患者与管理员账号，康复师请前往康复师管理");
+            }
             qw.eq(User::getRole, role);
+        } else {
+            qw.in(User::getRole, "patient", "admin");
         }
         List<User> all = userMapper.selectList(qw);
         String kw = keyword == null ? "" : keyword.trim().toLowerCase();
@@ -148,8 +163,7 @@ public class AdminService {
                 .eq(User::getId, userId)
                 .set(User::getEnabled, enabled)
                 .set(User::getUpdatedAt, LocalDateTime.now()));
-        log(operatorId, enabled == 1 ? "启用用户" : "禁用用户",
-                "用户 " + user.getUsername() + "（" + user.getRealName() + "）");
+        log(operatorId, enabled == 1 ? "启用用户" : "禁用用户", "账号 " + userTarget(user));
         User updated = userMapper.selectById(userId);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", updated.getId());
@@ -176,7 +190,7 @@ public class AdminService {
                 .set(User::getPassword, passwordEncoder.encode(pwd))
                 .set(User::getFirstLogin, 1)
                 .set(User::getUpdatedAt, LocalDateTime.now()));
-        log(operatorId, "重置用户密码", "用户 " + user.getUsername() + "（" + user.getRealName() + "）");
+        log(operatorId, "重置用户密码", "账号 " + userTarget(user) + "，重置后首次登录需改密");
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", user.getId());
         m.put("username", user.getUsername());
@@ -185,24 +199,35 @@ public class AdminService {
         return m;
     }
 
-    // ================= 康复师账号 / 注册审核 =================
+    // ================= 康复师账号 / 注册审核（合并管理） =================
 
-    public List<Map<String, Object>> therapists(String auditStatus, String keyword) {
+    /**
+     * 康复师账号与注册审核合并列表，使用互斥状态页签：
+     * disabled（已停用，账号 enabled=0，优先于审核状态）/ pending（待审核）/
+     * approved（已通过）/ rejected（已驳回）；all 表示全部。
+     */
+    public List<Map<String, Object>> therapists(String status, String keyword) {
+        String filter = status == null ? "" : status.trim();
+        if (!filter.isEmpty() && !"all".equals(filter)
+                && !List.of("pending", "approved", "rejected", "disabled").contains(filter)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的康复师状态筛选");
+        }
         LambdaQueryWrapper<Therapist> qw = new LambdaQueryWrapper<Therapist>()
                 .orderByDesc(Therapist::getCreatedAt)
                 .orderByDesc(Therapist::getId);
-        if (auditStatus != null && !auditStatus.isBlank() && !"all".equals(auditStatus)) {
-            if (!List.of("pending", "approved", "rejected").contains(auditStatus)) {
-                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的审核状态筛选");
-            }
-            qw.eq(Therapist::getAuditStatus, auditStatus);
-        }
         List<Therapist> list = therapistMapper.selectList(qw);
         String kw = keyword == null ? "" : keyword.trim().toLowerCase();
         List<Map<String, Object>> result = new ArrayList<>();
+        if (list == null) {
+            return result;
+        }
         for (Therapist t : list) {
             User u = userMapper.selectById(t.getUserId());
             if (u == null || !"therapist".equals(u.getRole())) {
+                continue;
+            }
+            String statusKey = therapistStatusKey(t, u);
+            if (!filter.isEmpty() && !"all".equals(filter) && !filter.equals(statusKey)) {
                 continue;
             }
             if (!kw.isEmpty()) {
@@ -226,6 +251,8 @@ public class AdminService {
             m.put("introduction", t.getIntroduction());
             m.put("auditStatus", t.getAuditStatus());
             m.put("auditStatusText", auditText(t.getAuditStatus()));
+            m.put("statusKey", statusKey);
+            m.put("statusKeyText", therapistStatusText(statusKey));
             m.put("auditRemark", t.getAuditRemark());
             m.put("source", t.getSource());
             m.put("sourceText", "admin_created".equals(t.getSource()) ? "管理员创建" : "自主注册");
@@ -236,6 +263,52 @@ public class AdminService {
             result.add(m);
         }
         return result;
+    }
+
+    /** 康复师四个状态页签的数量（互斥口径与列表一致） */
+    public Map<String, Object> therapistSummary() {
+        Map<String, Long> counts = new LinkedHashMap<>();
+        counts.put("pending", 0L);
+        counts.put("approved", 0L);
+        counts.put("rejected", 0L);
+        counts.put("disabled", 0L);
+        List<Therapist> list = therapistMapper.selectList(new LambdaQueryWrapper<Therapist>());
+        if (list != null) {
+            for (Therapist t : list) {
+                User u = userMapper.selectById(t.getUserId());
+                if (u == null || !"therapist".equals(u.getRole())) {
+                    continue;
+                }
+                String key = therapistStatusKey(t, u);
+                counts.merge(key, 1L, Long::sum);
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("pending", counts.get("pending"));
+        result.put("approved", counts.get("approved"));
+        result.put("rejected", counts.get("rejected"));
+        result.put("disabled", counts.get("disabled"));
+        result.put("total", counts.values().stream().mapToLong(Long::longValue).sum());
+        return result;
+    }
+
+    private String therapistStatusKey(Therapist t, User u) {
+        if (u.getEnabled() == null || u.getEnabled() != 1) {
+            return "disabled";
+        }
+        String audit = t.getAuditStatus() == null ? "" : t.getAuditStatus();
+        if (List.of("pending", "approved", "rejected").contains(audit)) {
+            return audit;
+        }
+        return "pending";
+    }
+
+    private static String therapistStatusText(String key) {
+        if ("approved".equals(key)) return "已通过";
+        if ("rejected".equals(key)) return "已驳回";
+        if ("disabled".equals(key)) return "已停用";
+        if ("pending".equals(key)) return "待审核";
+        return key == null ? "" : key;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -273,7 +346,7 @@ public class AdminService {
         therapist.setSource("admin_created");
         therapistMapper.insert(therapist);
 
-        log(operatorId, "创建康复师账号", "账号 " + username + "（" + user.getRealName() + "）");
+        log(operatorId, "创建康复师账号", "账号 " + userTarget(user) + "，初始密码已生成");
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("therapistId", therapist.getId());
         m.put("userId", user.getId());
@@ -297,7 +370,7 @@ public class AdminService {
                 .set(Therapist::getAuditRemark, text)
                 .set(Therapist::getUpdatedAt, LocalDateTime.now()));
         User u = userMapper.selectById(therapist.getUserId());
-        log(operatorId, "审核通过康复师注册", "康复师 " + (u == null ? therapistId : u.getRealName() + "（" + u.getUsername() + "）"));
+        log(operatorId, "审核通过康复师注册", "康复师 " + (u == null ? "ID " + therapistId : userTarget(u)) + "，审核意见：" + text);
         return auditMap(therapistMapper.selectById(therapistId));
     }
 
@@ -314,7 +387,7 @@ public class AdminService {
                 .set(Therapist::getAuditRemark, text)
                 .set(Therapist::getUpdatedAt, LocalDateTime.now()));
         User u = userMapper.selectById(therapist.getUserId());
-        log(operatorId, "驳回康复师注册", "康复师 " + (u == null ? therapistId : u.getRealName() + "（" + u.getUsername() + "）") + "，原因：" + text);
+        log(operatorId, "驳回康复师注册", "康复师 " + (u == null ? "ID " + therapistId : userTarget(u)) + "，原因：" + text);
         return auditMap(therapistMapper.selectById(therapistId));
     }
 
@@ -517,20 +590,343 @@ public class AdminService {
         return m;
     }
 
+    // ================= 字典管理 =================
+
+    private static final Map<String, String> DICT_TYPE_LABELS = Map.ofEntries(
+            Map.entry("specialty", "专业方向"),
+            Map.entry("injury_part", "受伤部位"),
+            Map.entry("rehab_stage", "康复阶段"),
+            Map.entry("knowledge_category", "知识分类"),
+            Map.entry("exercise_item", "运动项目"),
+            Map.entry("symptom_type", "症状类型"),
+            Map.entry("severity", "严重程度"),
+            Map.entry("intensity", "运动强度"),
+            Map.entry("completion_status", "完成情况"),
+            Map.entry("trigger_scene", "触发场景")
+    );
+
+    /** 字典类型列表（用于管理页筛选与新增时选择） */
+    public List<Map<String, Object>> dictTypes() {
+        List<Dict> all = dictMapper.selectList(new LambdaQueryWrapper<Dict>()
+                .orderByAsc(Dict::getDictType).orderByAsc(Dict::getSort).orderByAsc(Dict::getId));
+        Map<String, Long> counts = new LinkedHashMap<>();
+        if (all != null) {
+            for (Dict d : all) {
+                if (d.getDictType() != null) {
+                    counts.merge(d.getDictType(), 1L, Long::sum);
+                }
+            }
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Map.Entry<String, Long> e : counts.entrySet()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("type", e.getKey());
+            item.put("label", dictTypeLabel(e.getKey()));
+            item.put("count", e.getValue());
+            result.add(item);
+        }
+        return result;
+    }
+
+    public List<Map<String, Object>> dicts(String dictType, String keyword) {
+        LambdaQueryWrapper<Dict> qw = new LambdaQueryWrapper<Dict>()
+                .orderByAsc(Dict::getDictType).orderByAsc(Dict::getSort).orderByAsc(Dict::getId);
+        String type = normalizeFilter(dictType);
+        if (type != null) {
+            qw.eq(Dict::getDictType, type);
+        }
+        List<Dict> list = dictMapper.selectList(qw);
+        String kw = keyword == null ? "" : keyword.trim().toLowerCase();
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (list == null) {
+            return result;
+        }
+        for (Dict d : list) {
+            if (!kw.isEmpty()) {
+                String hay = ((d.getDictType() == null ? "" : d.getDictType()) + " "
+                        + (d.getDictCode() == null ? "" : d.getDictCode()) + " "
+                        + (d.getDictName() == null ? "" : d.getDictName())).toLowerCase();
+                if (!hay.contains(kw)) {
+                    continue;
+                }
+            }
+            result.add(dictMap(d));
+        }
+        return result;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createDict(Long operatorId, DictRequest req) {
+        String dictType = limitText(req.getDictType(), 50, "字典类型");
+        if (dictType == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "字典类型不能为空");
+        }
+        String dictCode = limitText(req.getDictCode(), 50, "字典编码");
+        if (dictCode == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "字典编码不能为空");
+        }
+        if (!dictCode.matches("^[A-Za-z0-9_]+$")) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "字典编码仅支持字母、数字和下划线");
+        }
+        String dictName = limitText(req.getDictName(), 100, "字典名称");
+        if (dictName == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "字典名称不能为空");
+        }
+        Integer sort = req.getSort() == null ? 0 : req.getSort();
+        Integer enabled = req.getEnabled() == null ? 1 : req.getEnabled();
+        checkEnabledValue(enabled);
+        Long exists = dictMapper.selectCount(new LambdaQueryWrapper<Dict>()
+                .eq(Dict::getDictType, dictType).eq(Dict::getDictCode, dictCode));
+        if (exists != null && exists > 0) {
+            throw new BusinessException(ResultCode.CONFLICT.getCode(), "同类型下字典编码已存在，请更换");
+        }
+        Dict dict = new Dict();
+        dict.setDictType(dictType);
+        dict.setDictCode(dictCode);
+        dict.setDictName(dictName);
+        dict.setSort(sort);
+        dict.setEnabled(enabled);
+        dictMapper.insert(dict);
+        log(operatorId, "新增字典项", "字典 " + dictTypeLabel(dictType) + "（" + dictType + "）新增 "
+                + dictCode + "（" + dictName + "），启用：" + enabled);
+        Dict saved = dict.getId() == null ? null : dictMapper.selectById(dict.getId());
+        return dictMap(saved == null ? dict : saved);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateDict(Long operatorId, Long id, DictUpdateRequest req) {
+        Dict dict = dictMapper.selectById(id);
+        if (dict == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "字典项不存在");
+        }
+        String dictName = limitText(req.getDictName(), 100, "字典名称");
+        if (dictName == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "字典名称不能为空");
+        }
+        Integer sort = req.getSort() == null ? (dict.getSort() == null ? 0 : dict.getSort()) : req.getSort();
+        Integer enabled = req.getEnabled() == null ? dict.getEnabled() : req.getEnabled();
+        checkEnabledValue(enabled);
+        dict.setDictName(dictName);
+        dict.setSort(sort);
+        dict.setEnabled(enabled);
+        dictMapper.updateById(dict);
+        log(operatorId, "编辑字典项", "字典 " + dictTypeLabel(dict.getDictType()) + "（" + dict.getDictType()
+                + "）项 " + dict.getDictCode() + " 更新为：" + dictName + "，排序：" + sort + "，启用：" + enabled);
+        Dict saved = dictMapper.selectById(id);
+        return dictMap(saved == null ? dict : saved);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> setDictEnabled(Long operatorId, Long id, Integer enabled) {
+        checkEnabledValue(enabled);
+        Dict dict = dictMapper.selectById(id);
+        if (dict == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "字典项不存在");
+        }
+        if (enabled.equals(dict.getEnabled())) {
+            throw new BusinessException(ResultCode.CONFLICT.getCode(),
+                    enabled == 1 ? "该字典项已是启用状态" : "该字典项已是停用状态");
+        }
+        dict.setEnabled(enabled);
+        dictMapper.updateById(dict);
+        log(operatorId, enabled == 1 ? "启用字典项" : "停用字典项", "字典 " + dictTypeLabel(dict.getDictType())
+                + "（" + dict.getDictType() + "）项 " + dict.getDictCode() + "（" + dict.getDictName() + "）");
+        Dict saved = dictMapper.selectById(id);
+        return dictMap(saved == null ? dict : saved);
+    }
+
+    private Map<String, Object> dictMap(Dict d) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", d.getId());
+        m.put("dictType", d.getDictType());
+        m.put("dictTypeText", dictTypeLabel(d.getDictType()));
+        m.put("dictCode", d.getDictCode());
+        m.put("dictName", d.getDictName());
+        m.put("sort", d.getSort());
+        m.put("enabled", d.getEnabled());
+        return m;
+    }
+
+    private static String dictTypeLabel(String type) {
+        if (type == null) return "";
+        return DICT_TYPE_LABELS.getOrDefault(type, type);
+    }
+
+    private static void checkEnabledValue(Integer enabled) {
+        if (enabled == null || (enabled != 0 && enabled != 1)) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "启用状态只能为 0 或 1");
+        }
+    }
+
+    // ================= 公告管理 =================
+
+    public List<Map<String, Object>> notices(String keyword) {
+        List<Notice> list = noticeMapper.selectList(new LambdaQueryWrapper<Notice>()
+                .orderByDesc(Notice::getCreatedAt).orderByDesc(Notice::getId));
+        String kw = keyword == null ? "" : keyword.trim().toLowerCase();
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (list == null) {
+            return result;
+        }
+        for (Notice n : list) {
+            if (!kw.isEmpty()) {
+                String hay = ((n.getTitle() == null ? "" : n.getTitle()) + " "
+                        + (n.getContent() == null ? "" : n.getContent())).toLowerCase();
+                if (!hay.contains(kw)) {
+                    continue;
+                }
+            }
+            result.add(noticeMap(n));
+        }
+        return result;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> createNotice(Long operatorId, NoticeRequest req) {
+        String title = limitText(req.getTitle(), 200, "公告标题");
+        if (title == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "公告标题不能为空");
+        }
+        String content = limitText(req.getContent(), 4000, "公告正文");
+        if (content == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "公告正文不能为空");
+        }
+        Integer enabled = req.getEnabled() == null ? 0 : req.getEnabled();
+        checkEnabledValue(enabled);
+        Notice notice = new Notice();
+        notice.setTitle(title);
+        notice.setContent(content);
+        notice.setEnabled(enabled);
+        notice.setCreatedAt(LocalDateTime.now());
+        noticeMapper.insert(notice);
+        log(operatorId, "新增公告", "公告 #" + notice.getId() + "《" + title + "》，发布：" + enabled);
+        Notice saved = notice.getId() == null ? null : noticeMapper.selectById(notice.getId());
+        return noticeMap(saved == null ? notice : saved);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> updateNotice(Long operatorId, Long id, NoticeRequest req) {
+        Notice notice = noticeMapper.selectById(id);
+        if (notice == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "公告不存在");
+        }
+        String title = limitText(req.getTitle(), 200, "公告标题");
+        if (title == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "公告标题不能为空");
+        }
+        String content = limitText(req.getContent(), 4000, "公告正文");
+        if (content == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "公告正文不能为空");
+        }
+        Integer enabled = req.getEnabled() == null ? notice.getEnabled() : req.getEnabled();
+        checkEnabledValue(enabled);
+        notice.setTitle(title);
+        notice.setContent(content);
+        notice.setEnabled(enabled);
+        noticeMapper.updateById(notice);
+        log(operatorId, "编辑公告", "公告 #" + id + "《" + title + "》，发布：" + enabled);
+        Notice saved = noticeMapper.selectById(id);
+        return noticeMap(saved == null ? notice : saved);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> setNoticeEnabled(Long operatorId, Long id, Integer enabled) {
+        checkEnabledValue(enabled);
+        Notice notice = noticeMapper.selectById(id);
+        if (notice == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "公告不存在");
+        }
+        if (enabled.equals(notice.getEnabled())) {
+            throw new BusinessException(ResultCode.CONFLICT.getCode(),
+                    enabled == 1 ? "该公告已是发布状态" : "该公告已是未发布状态");
+        }
+        notice.setEnabled(enabled);
+        noticeMapper.updateById(notice);
+        log(operatorId, enabled == 1 ? "发布公告" : "取消发布公告", "公告 #" + id + "《" + notice.getTitle() + "》");
+        Notice saved = noticeMapper.selectById(id);
+        return noticeMap(saved == null ? notice : saved);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteNotice(Long operatorId, Long id) {
+        Notice notice = noticeMapper.selectById(id);
+        if (notice == null) {
+            throw new BusinessException(ResultCode.NOT_FOUND.getCode(), "公告不存在");
+        }
+        noticeMapper.deleteById(id);
+        log(operatorId, "删除公告", "公告 #" + id + "《" + notice.getTitle() + "》");
+    }
+
+    private Map<String, Object> noticeMap(Notice n) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", n.getId());
+        m.put("title", n.getTitle());
+        m.put("content", n.getContent());
+        m.put("enabled", n.getEnabled());
+        m.put("createdAt", n.getCreatedAt());
+        return m;
+    }
+
+    // ================= 操作日志 =================
+
     public List<Map<String, Object>> logs() {
-        return operationLogMapper.selectList(new LambdaQueryWrapper<OperationLog>()
-                        .orderByDesc(OperationLog::getCreatedAt).orderByDesc(OperationLog::getId).last("LIMIT 100")).stream()
-                .map(l -> {
-                    Map<String, Object> m = new LinkedHashMap<>();
-                    m.put("id", l.getId());
-                    m.put("operatorId", l.getOperatorId());
-                    User u = l.getOperatorId() == null ? null : userMapper.selectById(l.getOperatorId());
-                    m.put("operatorName", u == null ? "系统" : u.getRealName());
-                    m.put("operation", l.getOperation());
-                    m.put("detail", l.getDetail());
-                    m.put("createdAt", l.getCreatedAt());
-                    return m;
-                }).collect(Collectors.toList());
+        return logs(null, null);
+    }
+
+    public List<Map<String, Object>> logs(String keyword, String operation) {
+        LambdaQueryWrapper<OperationLog> qw = new LambdaQueryWrapper<OperationLog>()
+                .orderByDesc(OperationLog::getCreatedAt).orderByDesc(OperationLog::getId)
+                .last("LIMIT 200");
+        String op = normalizeFilter(operation);
+        if (op != null) {
+            qw.eq(OperationLog::getOperation, op);
+        }
+        List<OperationLog> list = operationLogMapper.selectList(qw);
+        String kw = keyword == null ? "" : keyword.trim().toLowerCase();
+        List<Map<String, Object>> result = new ArrayList<>();
+        if (list == null) {
+            return result;
+        }
+        for (OperationLog l : list) {
+            User u = l.getOperatorId() == null ? null : userMapper.selectById(l.getOperatorId());
+            String operatorName = u == null ? "系统" : (u.getRealName() == null ? u.getUsername() : u.getRealName());
+            if (!kw.isEmpty()) {
+                String hay = (operatorName + " "
+                        + (u == null || u.getUsername() == null ? "" : u.getUsername()) + " "
+                        + (l.getOperation() == null ? "" : l.getOperation()) + " "
+                        + (l.getDetail() == null ? "" : l.getDetail())).toLowerCase();
+                if (!hay.contains(kw)) {
+                    continue;
+                }
+            }
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", l.getId());
+            m.put("operatorId", l.getOperatorId());
+            m.put("operatorName", operatorName);
+            m.put("operatorUsername", u == null ? null : u.getUsername());
+            m.put("operatorRoleText", u == null ? "系统" : roleText(u.getRole()));
+            m.put("operation", l.getOperation());
+            m.put("detail", l.getDetail());
+            m.put("createdAt", l.getCreatedAt());
+            result.add(m);
+        }
+        return result;
+    }
+
+    public List<String> logOperations() {
+        List<OperationLog> list = operationLogMapper.selectList(new LambdaQueryWrapper<OperationLog>()
+                .select(OperationLog::getOperation).orderByDesc(OperationLog::getId));
+        Set<String> ops = new LinkedHashSet<>();
+        if (list != null) {
+            for (OperationLog l : list) {
+                if (l.getOperation() != null && !l.getOperation().isBlank()) {
+                    ops.add(l.getOperation());
+                }
+            }
+        }
+        List<String> result = new ArrayList<>(ops);
+        result.sort(Comparator.naturalOrder());
+        return result;
     }
 
     // ================= 私有方法 =================
@@ -565,9 +961,16 @@ public class AdminService {
         m.put("auditRemark", t.getAuditRemark());
         m.put("source", t.getSource());
         m.put("sourceText", "admin_created".equals(t.getSource()) ? "管理员创建" : "自主注册");
+        m.put("enabled", u == null ? null : u.getEnabled());
         m.put("createdAt", t.getCreatedAt());
         m.put("submitAt", t.getCreatedAt());
         return m;
+    }
+
+    private static String userTarget(User u) {
+        String role = roleText(u.getRole());
+        String name = u.getRealName() == null ? "" : u.getRealName();
+        return role + " " + u.getUsername() + "（" + name + "，ID " + u.getId() + "）";
     }
 
     private Map<String, Object> knowledgeMap(KnowledgeDoc d) {

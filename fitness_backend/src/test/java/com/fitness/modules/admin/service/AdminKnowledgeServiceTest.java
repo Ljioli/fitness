@@ -12,6 +12,7 @@ import com.fitness.mapper.DictMapper;
 import com.fitness.mapper.HelpRequestMapper;
 import com.fitness.mapper.KnowledgeChunkMapper;
 import com.fitness.mapper.KnowledgeDocMapper;
+import com.fitness.mapper.NoticeMapper;
 import com.fitness.mapper.OperationLogMapper;
 import com.fitness.mapper.PatientMapper;
 import com.fitness.mapper.TherapistMapper;
@@ -59,6 +60,7 @@ class AdminKnowledgeServiceTest {
     private KnowledgeChunkMapper knowledgeChunkMapper;
     private DictMapper dictMapper;
     private OperationLogMapper operationLogMapper;
+    private NoticeMapper noticeMapper;
     private AdminService service;
 
     @BeforeAll
@@ -81,9 +83,10 @@ class AdminKnowledgeServiceTest {
         knowledgeChunkMapper = mock(KnowledgeChunkMapper.class);
         dictMapper = mock(DictMapper.class);
         operationLogMapper = mock(OperationLogMapper.class);
+        noticeMapper = mock(NoticeMapper.class);
 
         service = new AdminService(userMapper, patientMapper, therapistMapper, helpRequestMapper,
-                authorizationMapper, knowledgeDocMapper, knowledgeChunkMapper, dictMapper, operationLogMapper);
+                authorizationMapper, knowledgeDocMapper, knowledgeChunkMapper, dictMapper, operationLogMapper, noticeMapper);
 
         lenient().when(dictMapper.selectCount(any())).thenReturn(1L);
         lenient().when(knowledgeDocMapper.updateById(any(KnowledgeDoc.class))).thenReturn(1);
