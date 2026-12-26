@@ -1086,6 +1086,7 @@ public class TherapistService {
         m.put("username", user.getUsername());
         m.put("realName", user.getRealName());
         m.put("phone", user.getPhone());
+        m.put("avatarUrl", user.getAvatarUrl());
         m.put("specialty", t.getSpecialty());
         m.put("title", t.getTitle());
         m.put("introduction", t.getIntroduction());

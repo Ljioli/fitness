@@ -21,7 +21,8 @@
     <div v-loading="loading" class="therapist-grid">
       <div class="therapist-card" v-for="t in therapists" :key="t.id" @click="openDetail(t)">
         <div class="card-top">
-          <div class="avatar">{{ (t.name || '康').slice(0, 1) }}</div>
+          <img v-if="t.avatarUrl" :src="t.avatarUrl" class="avatar avatar-img" alt="康复师照片" />
+          <div v-else class="avatar">{{ (t.name || '康').slice(0, 1) }}</div>
           <div class="card-identity">
             <div class="name-row">
               <strong>{{ t.name }}</strong>
@@ -109,6 +110,7 @@ onUnmounted(() => clearTimeout(timer))
 .therapist-card:hover { border-color: var(--g); box-shadow: 0 4px 14px rgba(34, 84, 58, .06); }
 .card-top { display: flex; gap: 12px; }
 .avatar { width: 56px; height: 56px; flex-shrink: 0; background: var(--g-light); color: var(--g-dark); display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 600; }
+.avatar-img { object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
 .card-identity { min-width: 0; }
 .name-row { display: flex; align-items: center; gap: 8px; }
 .name-row strong { font-size: 17px; }

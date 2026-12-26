@@ -308,6 +308,7 @@ public class PatientService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", t.getId());
         m.put("name", u.getRealName());
+        m.put("avatarUrl", u.getAvatarUrl());
         m.put("title", t.getTitle());
         m.put("specialty", t.getSpecialty());
         m.put("introduction", t.getIntroduction());

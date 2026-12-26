@@ -12,7 +12,8 @@
         <div class="panel-head">执业信息</div>
         <div v-loading="loading" class="panel-body">
           <div class="tp-account">
-            <span class="avatar">{{ (form.realName || '康').slice(0, 1) }}</span>
+            <img v-if="profile.avatarUrl" :src="profile.avatarUrl" class="avatar avatar-img" alt="头像或照片" />
+            <span v-else class="avatar">{{ (form.realName || '康').slice(0, 1) }}</span>
             <div>
               <strong>{{ form.realName || '康复师' }}</strong>
               <p>登录账号：{{ profile.username }} · <el-tag size="small" type="success">{{ auditText }}</el-tag></p>
@@ -66,7 +67,7 @@ const loading = ref(true)
 const saving = ref(false)
 const changing = ref(false)
 const specialties = ref([])
-const profile = reactive({ username: '', source: '', auditStatus: '' })
+const profile = reactive({ username: '', source: '', auditStatus: '', avatarUrl: '' })
 const form = reactive({ realName: '', phone: '', specialty: '', title: '', introduction: '' })
 const original = ref(null)
 const pwd = reactive({ old: '', next: '', confirm: '' })
@@ -77,6 +78,7 @@ function fill(data) {
   profile.username = data.username || ''
   profile.source = data.source || ''
   profile.auditStatus = data.auditStatus || ''
+  profile.avatarUrl = data.avatarUrl || ''
   form.realName = data.realName || ''
   form.phone = data.phone || ''
   form.specialty = data.specialty || ''
@@ -156,6 +158,7 @@ onMounted(load)
 .panel-body { padding: 16px; }
 .tp-account { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .avatar { width: 52px; height: 52px; border-radius: 50%; background: var(--g-light); color: var(--g-dark); display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 600; flex-shrink: 0; }
+.avatar-img { object-fit: cover; border: 1px solid var(--line); }
 .tp-account strong { font-size: 15px; }
 .tp-account p { font-size: 12px; color: var(--text-2); margin-top: 4px; }
 .tp-account .source { color: var(--text-3); font-size: 11.5px; }

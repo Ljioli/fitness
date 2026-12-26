@@ -2,18 +2,22 @@ package com.fitness.modules.auth.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fitness.common.BusinessException;
+import com.fitness.common.FileStorage;
 import com.fitness.common.ResultCode;
 import com.fitness.entity.Dict;
 import com.fitness.entity.Notice;
 import com.fitness.entity.Patient;
 import com.fitness.entity.Therapist;
+import com.fitness.entity.TherapistCredential;
 import com.fitness.entity.User;
 import com.fitness.mapper.DictMapper;
 import com.fitness.mapper.NoticeMapper;
 import com.fitness.mapper.PatientMapper;
+import com.fitness.mapper.TherapistCredentialMapper;
 import com.fitness.mapper.TherapistMapper;
 import com.fitness.mapper.UserMapper;
 import com.fitness.modules.auth.dto.ChangePasswordRequest;
+import com.fitness.modules.auth.dto.CredentialMetaRequest;
 import com.fitness.modules.auth.dto.LoginRequest;
 import com.fitness.modules.auth.dto.LoginResponse;
 import com.fitness.modules.auth.dto.RegisterPatientRequest;
@@ -24,7 +28,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -44,6 +51,8 @@ public class AuthServiceImpl implements AuthService {
     private final DictMapper dictMapper;
     private final NoticeMapper noticeMapper;
     private final JwtUtil jwtUtil;
+    private final TherapistCredentialMapper therapistCredentialMapper;
+    private final FileStorage fileStorage;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     @Override
@@ -96,9 +105,23 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void registerTherapist(RegisterTherapistRequest request) {
-        checkUsername(request.getUsername());
-        String specialty = request.getSpecialty() == null ? "" : request.getSpecialty().trim();
+    public void registerTherapist(RegisterTherapistRequest request, MultipartFile avatar,
+                                  List<MultipartFile> credentialFiles) {
+        if (request == null) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "注册信息不能为空");
+        }
+        String username = requireText(request.getUsername(), 30, "用户名");
+        if (!username.matches("^[A-Za-z0-9_]{3,30}$")) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "用户名需为3-30位字母、数字或下划线");
+        }
+        checkUsername(username);
+        String password = request.getPassword();
+        if (password == null || password.length() < 6 || password.length() > 50) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "密码长度需为6-50位");
+        }
+        String realName = requireText(request.getRealName(), 50, "姓名");
+        String phone = requireText(request.getPhone(), 20, "手机号");
+        String specialty = requireText(request.getSpecialty(), 100, "专业方向");
         Long specialtyCount = dictMapper.selectCount(new LambdaQueryWrapper<Dict>()
                 .eq(Dict::getDictType, "specialty")
                 .eq(Dict::getDictName, specialty)
@@ -106,24 +129,106 @@ public class AuthServiceImpl implements AuthService {
         if (specialtyCount == null || specialtyCount == 0) {
             throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "不支持的专业方向，请从列表中选择");
         }
-        User user = new User();
-        user.setUsername(request.getUsername().trim());
-        user.setPassword(passwordEncoder.encode(request.getPassword()));
-        user.setRealName(request.getRealName().trim());
-        user.setPhone(request.getPhone());
-        user.setRole("therapist");
-        user.setEnabled(1);
-        user.setFirstLogin(0);
-        userMapper.insert(user);
+        String title = requireText(request.getTitle(), 50, "职称");
+        String institution = requireText(request.getInstitution(), 100, "所在机构");
+        Integer years = request.getYearsOfExperience();
+        if (years == null || years < 0 || years > 80) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "从业年限需为0-80的整数");
+        }
+        String introduction = requireText(request.getIntroduction(), 1000, "个人简介");
 
-        Therapist therapist = new Therapist();
-        therapist.setUserId(user.getId());
-        therapist.setSpecialty(specialty);
-        therapist.setTitle(request.getTitle());
-        therapist.setIntroduction(request.getIntroduction());
-        therapist.setAuditStatus("pending");
-        therapist.setSource("self_register");
-        therapistMapper.insert(therapist);
+        if (avatar == null || avatar.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "请上传头像或照片");
+        }
+        List<CredentialMetaRequest> metas = request.getCredentials();
+        if (metas == null || metas.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "请至少上传1份证件材料");
+        }
+        if (metas.size() > 5) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "证件材料最多上传5份");
+        }
+        if (credentialFiles == null || credentialFiles.size() != metas.size()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "证件材料文件数量与填写信息不一致，请重新选择文件");
+        }
+        List<ValidatedCredential> validated = new ArrayList<>();
+        for (int i = 0; i < metas.size(); i++) {
+            CredentialMetaRequest meta = metas.get(i);
+            if (meta == null) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "第" + (i + 1) + "份证件材料信息不完整");
+            }
+            String type = requireText(meta.getCredentialType(), 50, "证件类型");
+            String no = requireText(meta.getCredentialNo(), 100, "证件编号");
+            String issuer = requireText(meta.getIssuer(), 100, "发证机构");
+            LocalDate validUntil = parseValidUntil(meta.getValidUntil());
+            MultipartFile file = credentialFiles.get(i);
+            if (file == null || file.isEmpty()) {
+                throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "第" + (i + 1) + "份证件材料未选择文件");
+            }
+            validated.add(new ValidatedCredential(type, no, issuer, validUntil, file));
+        }
+
+        List<String> storedFiles = new ArrayList<>();
+        try {
+            FileStorage.StoredFile storedAvatar = fileStorage.storeAvatar(avatar);
+            storedFiles.add(FileStorage.AVATAR_DIR + "/" + storedAvatar.storedName());
+            List<FileStorage.StoredFile> storedCredentials = new ArrayList<>();
+            for (ValidatedCredential vc : validated) {
+                FileStorage.StoredFile sf = fileStorage.storeCredential(vc.file());
+                storedFiles.add(FileStorage.CREDENTIAL_DIR + "/" + sf.storedName());
+                storedCredentials.add(sf);
+            }
+
+            User user = new User();
+            user.setUsername(username);
+            user.setPassword(passwordEncoder.encode(password));
+            user.setRealName(realName);
+            user.setPhone(phone);
+            user.setAvatarUrl("/api/auth/avatar/" + storedAvatar.storedName());
+            user.setRole("therapist");
+            user.setEnabled(1);
+            user.setFirstLogin(0);
+            userMapper.insert(user);
+
+            Therapist therapist = new Therapist();
+            therapist.setUserId(user.getId());
+            therapist.setSpecialty(specialty);
+            therapist.setTitle(title);
+            therapist.setInstitution(institution);
+            therapist.setYearsOfExperience(years);
+            therapist.setIntroduction(introduction);
+            therapist.setAuditStatus("pending");
+            therapist.setSource("self_register");
+            therapistMapper.insert(therapist);
+
+            for (int i = 0; i < validated.size(); i++) {
+                ValidatedCredential vc = validated.get(i);
+                FileStorage.StoredFile sf = storedCredentials.get(i);
+                TherapistCredential credential = new TherapistCredential();
+                credential.setTherapistId(therapist.getId());
+                credential.setCredentialType(vc.type());
+                credential.setCredentialNo(vc.no());
+                credential.setIssuer(vc.issuer());
+                credential.setValidUntil(vc.validUntil());
+                credential.setStoredName(sf.storedName());
+                credential.setOriginalName(sf.originalName());
+                credential.setFileSize(sf.size());
+                credential.setContentType(sf.contentType());
+                therapistCredentialMapper.insert(credential);
+            }
+        } catch (RuntimeException e) {
+            // 数据库事务回滚时同步清理已写入的受控文件，避免孤儿文件
+            for (String path : storedFiles) {
+                int idx = path.indexOf('/');
+                String dir = path.substring(0, idx);
+                String name = path.substring(idx + 1);
+                if (FileStorage.AVATAR_DIR.equals(dir)) {
+                    fileStorage.deleteAvatarQuietly(name);
+                } else {
+                    fileStorage.deleteCredentialQuietly(name);
+                }
+            }
+            throw e;
+        }
     }
 
     @Override
@@ -197,5 +302,31 @@ public class AuthServiceImpl implements AuthService {
         if (count != null && count > 0) {
             throw new BusinessException(ResultCode.CONFLICT.getCode(), "用户名已存在，请更换");
         }
+    }
+
+    private static String requireText(String value, int maxLength, String label) {
+        String text = value == null ? "" : value.trim();
+        if (text.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), label + "不能为空");
+        }
+        if (text.length() > maxLength) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), label + "不能超过" + maxLength + "个字符");
+        }
+        return text;
+    }
+
+    private static LocalDate parseValidUntil(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (DateTimeParseException e) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "有效期格式应为 yyyy-MM-dd");
+        }
+    }
+
+    private record ValidatedCredential(String type, String no, String issuer,
+                                       LocalDate validUntil, MultipartFile file) {
     }
 }

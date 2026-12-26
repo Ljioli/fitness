@@ -10,8 +10,10 @@ import com.fitness.modules.admin.dto.KnowledgeEnabledRequest;
 import com.fitness.modules.admin.dto.KnowledgeRequest;
 import com.fitness.modules.admin.dto.NoticeRequest;
 import com.fitness.modules.admin.dto.ResetPasswordRequest;
+import com.fitness.modules.admin.dto.UpdateTherapistRequest;
 import com.fitness.modules.admin.dto.UserStatusRequest;
 import com.fitness.modules.admin.service.AdminService;
+import com.fitness.modules.admin.service.AdminTherapistDetailService;
 import com.fitness.security.JwtUtil;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +31,7 @@ import java.util.Map;
 public class AdminController {
 
     private final AdminService adminService;
+    private final AdminTherapistDetailService adminTherapistDetailService;
     private final JwtUtil jwtUtil;
 
     @GetMapping("/home")
@@ -76,6 +79,19 @@ public class AdminController {
     public Result<Map<String, Object>> createTherapist(@Valid @RequestBody CreateTherapistRequest request) {
         Map<String, Object> data = adminService.createTherapist(jwtUtil.getCurrentUserId(), request);
         return Result.ok(data, "康复师账号已创建，初始密码：" + data.get("initialPassword"));
+    }
+
+    /** 康复师详情（含证件材料与审核信息） */
+    @GetMapping("/therapists/{id}")
+    public Result<Map<String, Object>> therapistDetail(@PathVariable Long id) {
+        return Result.ok(adminTherapistDetailService.detail(id));
+    }
+
+    /** 编辑康复师资料与证件文字信息（不含密码） */
+    @PutMapping("/therapists/{id}")
+    public Result<Map<String, Object>> updateTherapist(@PathVariable Long id,
+                                                       @Valid @RequestBody UpdateTherapistRequest request) {
+        return Result.ok(adminTherapistDetailService.update(jwtUtil.getCurrentUserId(), id, request), "康复师资料已保存");
     }
 
     // ---------- 注册审核 ----------

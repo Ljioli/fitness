@@ -14,7 +14,8 @@
       <div class="td-main">
         <!-- 个人资料 -->
         <section class="td-profile">
-          <div class="td-avatar">{{ (doctor.name || '康').slice(0, 1) }}</div>
+          <img v-if="doctor.avatarUrl" :src="doctor.avatarUrl" class="td-avatar td-avatar-img" alt="康复师照片" />
+          <div v-else class="td-avatar">{{ (doctor.name || '康').slice(0, 1) }}</div>
           <div class="td-info">
             <div class="td-name-row">
               <h1>{{ doctor.name }}</h1>
@@ -286,6 +287,7 @@ onMounted(load)
 
 .td-profile { display: flex; gap: 22px; padding: 20px; background: #fff; border: 1px solid #e8ece9; border-radius: 8px; }
 .td-avatar { width: 120px; height: 120px; flex-shrink: 0; border-radius: 6px; background: var(--g-light); color: var(--g-dark); display: flex; align-items: center; justify-content: center; font-size: 46px; font-weight: 600; }
+.td-avatar-img { object-fit: cover; border: 1px solid var(--line); }
 .td-info { flex: 1; min-width: 0; }
 .td-name-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .td-name-row h1 { font-size: 25px; font-weight: 600; color: var(--text); }

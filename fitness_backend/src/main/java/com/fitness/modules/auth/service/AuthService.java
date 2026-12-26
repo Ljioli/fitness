@@ -5,6 +5,7 @@ import com.fitness.modules.auth.dto.LoginRequest;
 import com.fitness.modules.auth.dto.LoginResponse;
 import com.fitness.modules.auth.dto.RegisterPatientRequest;
 import com.fitness.modules.auth.dto.RegisterTherapistRequest;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Map;
@@ -17,7 +18,7 @@ public interface AuthService {
 
     void registerPatient(RegisterPatientRequest request);
 
-    void registerTherapist(RegisterTherapistRequest request);
+    void registerTherapist(RegisterTherapistRequest request, MultipartFile avatar, List<MultipartFile> credentialFiles);
 
     void changePassword(Long userId, ChangePasswordRequest request);
 

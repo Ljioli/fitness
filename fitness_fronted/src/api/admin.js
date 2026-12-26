@@ -13,8 +13,12 @@ export const resetAdminUserPassword = (id, newPassword) =>
 export const getAdminTherapists = params => request.get('/admin/therapists', { params })
 export const getAdminTherapistSummary = () => request.get('/admin/therapists/summary')
 export const createAdminTherapist = data => request.post('/admin/therapists', data)
+export const getAdminTherapistDetail = id => request.get(`/admin/therapists/${id}`)
+export const updateAdminTherapist = (id, data) => request.put(`/admin/therapists/${id}`, data)
 export const approveAdminAudit = (id, remark) => request.post(`/admin/audits/${id}/approve`, { remark })
 export const rejectAdminAudit = (id, remark) => request.post(`/admin/audits/${id}/reject`, { remark })
+// 证件文件（需登录，仅管理员与本人可读；返回 Blob）
+export const getCredentialFile = id => request.get(`/credentials/${id}/file`, { responseType: 'blob' })
 
 // ---------- 求助业务 ----------
 export const getAdminRequests = status =>

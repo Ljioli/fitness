@@ -12,6 +12,10 @@ spring:
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai
+  servlet:
+    multipart:
+      max-file-size: 5MB # 单份证件材料上限 5MB
+      max-request-size: 40MB # 注册请求包含头像与最多 5 份证件材料
 
 mybatis-plus:
   mapper-locations: classpath*:/mapper/**/*.xml
@@ -30,6 +34,8 @@ fitness:
     expiration-ms: 86400000 # 24小时
   ai:
     base-url: http://localhost:8000 # Python FastAPI AI服务地址
+  upload:
+    root: ./uploads # 受控文件存储根目录（头像与康复师证件材料）
 
 logging:
   level:

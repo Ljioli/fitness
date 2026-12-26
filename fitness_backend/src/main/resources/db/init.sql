@@ -1,7 +1,7 @@
 -- ============================================================
 -- 基于RAG的运动康复辅助系统 —— 数据库初始化脚本
 -- MySQL 8.0 / utf8mb4
--- 对应《数据库设计说明书》21 张表（模块4新增 t_risk_alert 风险预警表）
+-- 对应《数据库设计说明书》22 张表（模块4新增 t_risk_alert 风险预警表；本次新增 t_therapist_credential 康复师证件材料表）
 -- 密码统一为 123456，BCrypt(10轮) 哈希：
 -- $2a$10$JJM6RqP8YKsRJP8qbWn0LOv2B2YGJy7UUDw9DncA9E5AF/2GfsKna
 -- ============================================================
@@ -59,16 +59,21 @@ CREATE TABLE t_patient (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='患者档案表';
 
 -- ---------- 4.3 康复师档案表 ----------
+DROP TABLE IF EXISTS t_therapist_credential;
 DROP TABLE IF EXISTS t_therapist;
 CREATE TABLE t_therapist (
   id             BIGINT       NOT NULL AUTO_INCREMENT COMMENT '档案ID',
   user_id        BIGINT       NOT NULL COMMENT '关联用户ID',
   specialty      VARCHAR(100) DEFAULT NULL COMMENT '专业方向(用于标签匹配推荐)',
   title          VARCHAR(50)  DEFAULT NULL COMMENT '职称',
+  institution    VARCHAR(100) DEFAULT NULL COMMENT '所在机构',
+  years_of_experience INT    DEFAULT NULL COMMENT '从业年限',
   introduction   VARCHAR(1000) DEFAULT NULL COMMENT '个人简介',
   certificate_url VARCHAR(255) DEFAULT NULL COMMENT '资质证明附件URL',
   audit_status   VARCHAR(20)  NOT NULL DEFAULT 'pending' COMMENT '审核状态：pending/approved/rejected',
   audit_remark   VARCHAR(500) DEFAULT NULL COMMENT '审核意见',
+  auditor_id     BIGINT       DEFAULT NULL COMMENT '审核人用户ID',
+  audited_at     DATETIME     DEFAULT NULL COMMENT '审核时间',
   source         VARCHAR(20)  NOT NULL DEFAULT 'self_register' COMMENT '来源：self_register/admin_created',
   created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
@@ -77,6 +82,25 @@ CREATE TABLE t_therapist (
   KEY idx_therapist_audit (audit_status),
   CONSTRAINT fk_therapist_user FOREIGN KEY (user_id) REFERENCES t_user(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='康复师档案表';
+
+-- ---------- 4.3.1 康复师证件材料表（注册证件上传） ----------
+CREATE TABLE t_therapist_credential (
+  id              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '证件ID',
+  therapist_id    BIGINT       NOT NULL COMMENT '康复师档案ID',
+  credential_type VARCHAR(50)  NOT NULL COMMENT '证件类型',
+  credential_no   VARCHAR(100) NOT NULL COMMENT '证件编号',
+  issuer          VARCHAR(100) NOT NULL COMMENT '发证机构',
+  valid_until     DATE         DEFAULT NULL COMMENT '有效期（选填）',
+  stored_name     VARCHAR(100) NOT NULL COMMENT '受控存储随机文件名（不含路径）',
+  original_name   VARCHAR(255) DEFAULT NULL COMMENT '原始文件名（仅展示）',
+  file_size       BIGINT       DEFAULT NULL COMMENT '文件大小（字节）',
+  content_type    VARCHAR(100) DEFAULT NULL COMMENT '文件MIME类型',
+  created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  updated_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (id),
+  KEY idx_tc_therapist (therapist_id),
+  CONSTRAINT fk_tc_therapist FOREIGN KEY (therapist_id) REFERENCES t_therapist(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='康复师证件材料表';
 
 -- ---------- 4.4 求助申请表 ----------
 DROP TABLE IF EXISTS t_help_request;

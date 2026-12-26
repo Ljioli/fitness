@@ -28,6 +28,10 @@ desktop.ini
 # ===== 本地敏感配置（数据库密码、JWT 密钥等，请勿入库） =====
 fitness_backend/src/main/resources/application.yml
 
+# ===== 运行时上传文件目录（头像、证件材料等，不入库） =====
+uploads/
+fitness_backend/uploads/
+
 # ===== 工具目录与其他非项目文档 =====
 tools/
 *.docx

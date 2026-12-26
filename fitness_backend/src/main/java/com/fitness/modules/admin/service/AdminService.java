@@ -246,14 +246,19 @@ public class AdminService {
             m.put("realName", u.getRealName());
             m.put("name", u.getRealName());
             m.put("phone", u.getPhone());
+            m.put("avatarUrl", u.getAvatarUrl());
             m.put("specialty", t.getSpecialty());
             m.put("title", t.getTitle());
+            m.put("institution", t.getInstitution());
+            m.put("yearsOfExperience", t.getYearsOfExperience());
             m.put("introduction", t.getIntroduction());
             m.put("auditStatus", t.getAuditStatus());
             m.put("auditStatusText", auditText(t.getAuditStatus()));
             m.put("statusKey", statusKey);
             m.put("statusKeyText", therapistStatusText(statusKey));
             m.put("auditRemark", t.getAuditRemark());
+            m.put("auditorId", t.getAuditorId());
+            m.put("auditedAt", t.getAuditedAt());
             m.put("source", t.getSource());
             m.put("sourceText", "admin_created".equals(t.getSource()) ? "管理员创建" : "自主注册");
             m.put("enabled", u.getEnabled());
@@ -343,6 +348,8 @@ public class AdminService {
         therapist.setIntroduction(req.getIntroduction());
         therapist.setAuditStatus("approved");
         therapist.setAuditRemark("管理员创建，默认审核通过");
+        therapist.setAuditorId(operatorId);
+        therapist.setAuditedAt(LocalDateTime.now());
         therapist.setSource("admin_created");
         therapistMapper.insert(therapist);
 
@@ -364,11 +371,14 @@ public class AdminService {
         if (text.length() > 500) {
             throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "审核意见不能超过500字");
         }
+        LocalDateTime now = LocalDateTime.now();
         therapistMapper.update(null, new LambdaUpdateWrapper<Therapist>()
                 .eq(Therapist::getId, therapist.getId())
                 .set(Therapist::getAuditStatus, "approved")
                 .set(Therapist::getAuditRemark, text)
-                .set(Therapist::getUpdatedAt, LocalDateTime.now()));
+                .set(Therapist::getAuditorId, operatorId)
+                .set(Therapist::getAuditedAt, now)
+                .set(Therapist::getUpdatedAt, now));
         User u = userMapper.selectById(therapist.getUserId());
         log(operatorId, "审核通过康复师注册", "康复师 " + (u == null ? "ID " + therapistId : userTarget(u)) + "，审核意见：" + text);
         return auditMap(therapistMapper.selectById(therapistId));
@@ -377,15 +387,21 @@ public class AdminService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> rejectAudit(Long operatorId, Long therapistId, String remark) {
         Therapist therapist = requirePendingAudit(therapistId);
-        String text = remark == null || remark.isBlank() ? "审核未通过，请补充资料后重新申请" : remark.trim();
-        if (text.length() > 500) {
-            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "审核意见不能超过500字");
+        String text = remark == null ? "" : remark.trim();
+        if (text.isEmpty()) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "请填写驳回原因");
         }
+        if (text.length() > 500) {
+            throw new BusinessException(ResultCode.PARAM_ERROR.getCode(), "驳回原因不能超过500字");
+        }
+        LocalDateTime now = LocalDateTime.now();
         therapistMapper.update(null, new LambdaUpdateWrapper<Therapist>()
                 .eq(Therapist::getId, therapist.getId())
                 .set(Therapist::getAuditStatus, "rejected")
                 .set(Therapist::getAuditRemark, text)
-                .set(Therapist::getUpdatedAt, LocalDateTime.now()));
+                .set(Therapist::getAuditorId, operatorId)
+                .set(Therapist::getAuditedAt, now)
+                .set(Therapist::getUpdatedAt, now));
         User u = userMapper.selectById(therapist.getUserId());
         log(operatorId, "驳回康复师注册", "康复师 " + (u == null ? "ID " + therapistId : userTarget(u)) + "，原因：" + text);
         return auditMap(therapistMapper.selectById(therapistId));
@@ -952,13 +968,18 @@ public class AdminService {
         m.put("realName", u == null ? "" : u.getRealName());
         m.put("name", u == null ? "" : u.getRealName());
         m.put("phone", u == null ? "" : u.getPhone());
+        m.put("avatarUrl", u == null ? null : u.getAvatarUrl());
         m.put("specialty", t.getSpecialty());
         m.put("title", t.getTitle());
+        m.put("institution", t.getInstitution());
+        m.put("yearsOfExperience", t.getYearsOfExperience());
         m.put("introduction", t.getIntroduction());
         m.put("auditStatus", t.getAuditStatus());
         m.put("auditStatusText", auditText(t.getAuditStatus()));
         m.put("status", t.getAuditStatus());
         m.put("auditRemark", t.getAuditRemark());
+        m.put("auditorId", t.getAuditorId());
+        m.put("auditedAt", t.getAuditedAt());
         m.put("source", t.getSource());
         m.put("sourceText", "admin_created".equals(t.getSource()) ? "管理员创建" : "自主注册");
         m.put("enabled", u == null ? null : u.getEnabled());

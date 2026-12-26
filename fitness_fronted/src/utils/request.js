@@ -44,6 +44,23 @@ request.interceptors.request.use(config => {
 request.interceptors.response.use(
   res => {
     const data = res.data
+    if (data instanceof Blob) {
+      // 文件下载：后端业务失败时仍返回 HTTP 200 + JSON，需要按 Blob 文本解析后提示
+      if (data.type && data.type.includes('application/json')) {
+        return data.text().then(text => {
+          let payload
+          try {
+            payload = JSON.parse(text)
+          } catch (e) {
+            payload = { code: 500, message: '文件加载失败，请重试' }
+          }
+          handleAuthCode(payload.code)
+          ElMessage.error(payload.message || '文件加载失败，请重试')
+          return Promise.reject(payload)
+        })
+      }
+      return data
+    }
     if (data && typeof data.code === 'number' && data.code !== 200) {
       handleAuthCode(data.code)
       ElMessage.error(data.message || '请求失败')

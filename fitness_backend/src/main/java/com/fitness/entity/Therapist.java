@@ -23,6 +23,12 @@ public class Therapist {
     /** 职称 */
     private String title;
 
+    /** 所在机构 */
+    private String institution;
+
+    /** 从业年限 */
+    private Integer yearsOfExperience;
+
     /** 个人简介 */
     private String introduction;
 
@@ -34,6 +40,12 @@ public class Therapist {
 
     /** 审核意见 */
     private String auditRemark;
+
+    /** 审核人用户ID */
+    private Long auditorId;
+
+    /** 审核时间 */
+    private LocalDateTime auditedAt;
 
     /** 来源 self_register/admin_created */
     private String source;
